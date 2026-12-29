@@ -1,0 +1,759 @@
+;;; blood-ts-mode.el --- Tree-sitter support for Blood -*- lexical-binding: t; -*-
+
+;; Copyright (C) 2026 Kaung Htet
+
+;; Author: Kaung Htet <kayhzaw@gmail.com>
+;; Maintainer: Kaung Htet <kayhzaw@gmail.com>
+;; Version: 0.1.0
+;; Package-Requires: ((emacs "29.1"))
+;; Keywords: languages, blood, tree-sitter
+;; URL: https://github.com/khzaw/blood-ts-mode
+
+;; This file is not part of GNU Emacs.
+
+;; This program is free software: you can redistribute it and/or modify
+;; it under the terms of the GNU General Public License as published by
+;; the Free Software Foundation, either version 3 of the License, or
+;; (at your option) any later version.
+
+;; This program is distributed in the hope that it will be useful,
+;; but WITHOUT ANY WARRANTY; without even the implied warranty of
+;; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+;; GNU General Public License for more details.
+
+;; You should have received a copy of the GNU General Public License
+;; along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+;;; Commentary:
+
+;; Major mode for the Blood programming language
+;; (https://github.com/anomalyco/blood), powered by Emacs's built-in
+;; Tree-sitter support (`treesit') and the official Blood grammar
+;; (https://github.com/anomalyco/tree-sitter-blood).
+;;
+;; Features:
+;; - 4-level Tree-sitter syntax highlighting including nested string
+;;   interpolation (`$name', `${expr}'), escapes, raw and block strings,
+;;   attributes (`@derive'), pins (`@#hash'), raw identifiers (`r#...'),
+;;   and effect/contract clauses (`needs', `fails', `requires', `ensures').
+;; - Tree-sitter indentation, Imenu, defun navigation, outline folding,
+;;   and Emacs 30+ `treesit-thing-settings'.
+;; - One-step grammar installation via `M-x blood-ts-mode-install-grammar'.
+;; - Interactive Blood CLI commands (`check', `test', `lint', `build',
+;;   `run', `show', `guide') with `compilation-mode' error navigation.
+;; - Automatic `eglot' registration for `blood lsp' and `project.el'
+;;   root detection for `workspace.blood' and `package.blood'.
+;;
+;; Requirements:
+;; - Emacs 29.1+ built with Tree-sitter support (ABI 15+ for the
+;;   official `tree-sitter-blood' grammar).
+;; - A C compiler for `M-x blood-ts-mode-install-grammar'.
+;; - Optional: `blood' CLI on `PATH' for LSP and interactive commands.
+
+;;; Code:
+
+(require 'compile)
+(require 'prog-mode)
+(require 'subr-x)
+(require 'treesit)
+
+(eval-when-compile
+  (require 'rx))
+
+(declare-function treesit-available-p "treesit.c")
+(declare-function treesit-library-abi-version "treesit.c")
+(declare-function treesit-parser-create "treesit.c")
+(declare-function treesit-node-at "treesit")
+(declare-function treesit-node-type "treesit.c")
+(declare-function treesit-node-text "treesit")
+(declare-function treesit-node-start "treesit.c")
+(declare-function treesit-node-end "treesit.c")
+(declare-function treesit-node-children "treesit")
+(declare-function treesit-node-child "treesit.c")
+(declare-function treesit-node-child-count "treesit.c")
+(declare-function treesit-node-child-by-field-name "treesit.c")
+(declare-function treesit-node-field-name-for-child "treesit.c")
+(declare-function treesit-parent-until "treesit")
+(declare-function treesit-fontify-with-override "treesit")
+
+(defvar eglot-server-programs)
+(defvar project-vc-extra-root-markers)
+
+;;;; Customization
+
+(defgroup blood-ts nil
+  "Tree-sitter support for the Blood programming language."
+  :group 'languages
+  :prefix "blood-ts-mode-")
+
+(defcustom blood-ts-mode-indent-offset 4
+  "Number of spaces for each indentation step in `blood-ts-mode'."
+  :type 'integer
+  :safe #'integerp
+  :group 'blood-ts)
+
+(defcustom blood-ts-mode-executable "blood"
+  "Path or name of the `blood' CLI executable."
+  :type 'string
+  :group 'blood-ts)
+
+(defcustom blood-ts-mode-lsp-command '("blood" "lsp")
+  "Command and arguments used to start the Blood language server."
+  :type '(repeat string)
+  :group 'blood-ts)
+
+(defcustom blood-ts-mode-grammar-repository
+  "https://github.com/anomalyco/tree-sitter-blood"
+  "Git repository URL for the official Blood Tree-sitter grammar."
+  :type 'string
+  :group 'blood-ts)
+
+(defcustom blood-ts-mode-prettify-symbols-alist
+  '(("->" . ?→)
+    ("=>" . ?⇒)
+    ("<=" . ?≤)
+    (">=" . ?≥)
+    ("!=" . ?≠)
+    ("&&" . ?∧)
+    ("||" . ?∨))
+  "Default value for `prettify-symbols-alist' in `blood-ts-mode'."
+  :type '(alist :key-type string :value-type character)
+  :group 'blood-ts)
+
+;;;; Grammar source registration
+
+(when (boundp 'treesit-language-source-alist)
+  (unless (assq 'blood treesit-language-source-alist)
+    (add-to-list 'treesit-language-source-alist
+                 (list 'blood blood-ts-mode-grammar-repository)
+                 t)))
+
+;;;; Syntax table & propertization
+
+(defvar blood-ts-mode-syntax-table
+  (let ((table (make-syntax-table)))
+    ;; Blood only supports `//' line comments and `///' doc comments (`/* */' is invalid).
+    (modify-syntax-entry ?/   ". 12" table)
+    (modify-syntax-entry ?\n  ">"    table)
+    (modify-syntax-entry ?\^m ">"    table)
+    ;; Operators and punctuation.
+    (modify-syntax-entry ?+   "."    table)
+    (modify-syntax-entry ?-   "."    table)
+    (modify-syntax-entry ?=   "."    table)
+    (modify-syntax-entry ?*   "."    table)
+    (modify-syntax-entry ?%   "."    table)
+    (modify-syntax-entry ?&   "."    table)
+    (modify-syntax-entry ?|   "."    table)
+    (modify-syntax-entry ?^   "."    table)
+    (modify-syntax-entry ?!   "."    table)
+    (modify-syntax-entry ?@   "."    table)
+    (modify-syntax-entry ?~   "."    table)
+    (modify-syntax-entry ?<   "."    table)
+    (modify-syntax-entry ?>   "."    table)
+    ;; Identifiers and string/char delimiters.
+    (modify-syntax-entry ?_   "_"    table)
+    (modify-syntax-entry ?\"  "\""   table)
+    (modify-syntax-entry ?\'  "\""   table)
+    (modify-syntax-entry ?\\  "\\"   table)
+    table)
+  "Syntax table for `blood-ts-mode'.")
+
+(defun blood-ts-mode--propertize-raw-string (end)
+  "Apply syntax properties to a Blood raw string (`r#\"...\"#') up to END."
+  (let* ((hashes (- (match-end 1) (match-beginning 1)))
+         (open-quote (match-beginning 2))
+         (close-re (concat "\"" (make-string hashes ?#))))
+    (put-text-property open-quote (1+ open-quote)
+                       'syntax-table (string-to-syntax "|"))
+    (if (re-search-forward close-re end t)
+        (let ((close-quote (match-beginning 0)))
+          (when (< (1+ open-quote) close-quote)
+            (save-excursion
+              (goto-char (1+ open-quote))
+              (while (re-search-forward "[\"\\\\]" close-quote t)
+                (put-text-property (match-beginning 0) (match-end 0)
+                                   'syntax-table (string-to-syntax ".")))))
+          (put-text-property close-quote (1+ close-quote)
+                             'syntax-table (string-to-syntax "|")))
+      (save-excursion
+        (goto-char (1+ open-quote))
+        (while (re-search-forward "[\"\\\\]" end t)
+          (put-text-property (match-beginning 0) (match-end 0)
+                             'syntax-table (string-to-syntax "."))))
+      (goto-char end))))
+
+(defun blood-ts-mode--propertize-block-string (end)
+  "Apply syntax properties to a Blood triple-quoted block string up to END."
+  (let ((open-start (match-beginning 0))
+        (open-end (match-end 0)))
+    (put-text-property open-start (1+ open-start)
+                       'syntax-table (string-to-syntax "|"))
+    (put-text-property (1+ open-start) open-end
+                       'syntax-table (string-to-syntax "."))
+    (if (search-forward "\"\"\"" end t)
+        (let ((close-start (match-beginning 0))
+              (close-end (match-end 0)))
+          (when (< open-end close-start)
+            (save-excursion
+              (goto-char open-end)
+              (while (search-forward "\"" close-start t)
+                (put-text-property (match-beginning 0) (match-end 0)
+                                   'syntax-table (string-to-syntax ".")))))
+          (put-text-property close-start (1- close-end)
+                             'syntax-table (string-to-syntax "."))
+          (put-text-property (1- close-end) close-end
+                             'syntax-table (string-to-syntax "|")))
+      (goto-char end))))
+
+(defun blood-ts-mode--syntax-propertize (start end)
+  "Apply syntax properties for Blood raw and block strings between START and END."
+  (goto-char start)
+  (funcall
+   (syntax-propertize-rules
+    ("//[^\n]*" (0 (ignore)))
+    ("\"\"\"" (0 (ignore (blood-ts-mode--propertize-block-string end))))
+    ("\\_<r\\(#*\\)\\(\"\\)" (0 (ignore (blood-ts-mode--propertize-raw-string end)))))
+   start end))
+
+;;;; Tree-sitter font-lock
+
+(defconst blood-ts-mode--keywords
+  '("namespace" "struct" "enum" "const" "test" "prop" "trait" "impl"
+    "type" "service" "shareable" "extern" "default" "layer" "bundle"
+    "linear" "dyn" "requires" "ensures" "needs" "fails" "where"
+    "let" "mut" "move" "view" "is" "as" "in" "from" "catch"
+    "provide" "defer" "errdefer" "fn"
+    "if" "else" "match" "loop" "while" "for" "continue" "return"
+    "break" "try" "assert" "fail" "scope" "fork" "all" "race"
+    "race_ok" "with_timeout")
+  "Blood keyword tokens for `blood-ts-mode'.")
+
+(defconst blood-ts-mode--operators
+  '("+" "-" "*" "/" "%" "&" "|" "^" "!" "~"
+    ".." "..=" "..." "->" "=>"
+    "==" "!=" "<=" ">=" "<<" ">>" "&&" "||" "??"
+    "+=" "-=" "*=" "/=" "%=" "&=" "|=" "^=" "<<=" ">>="
+    "=" "<" ">" "?")
+  "Blood operator tokens for `blood-ts-mode'.")
+
+(defun blood-ts-mode--fontify-interpolation (node override start end &rest _)
+  "Fontify the `${' and `}' delimiters of an `interpolation_expression' NODE.
+Respects OVERRIDE, START, and END."
+  (let ((nstart (treesit-node-start node))
+        (nend (treesit-node-end node)))
+    (when (<= (+ nstart 2) nend)
+      (treesit-fontify-with-override
+       nstart (+ nstart 2) 'font-lock-misc-punctuation-face override start end))
+    (when (< nstart nend)
+      (treesit-fontify-with-override
+       (1- nend) nend 'font-lock-misc-punctuation-face override start end))))
+
+(defun blood-ts-mode--font-lock-settings ()
+  "Build `treesit-font-lock-rules' for `blood-ts-mode'."
+  (treesit-font-lock-rules
+   :language 'blood
+   :feature 'comment
+   '((doc_comment) @font-lock-doc-face
+     (line_comment) @font-lock-comment-face
+     (shebang) @font-lock-comment-face)
+
+   :language 'blood
+   :feature 'definition
+   '((fn_item name: [(identifier) (raw_identifier)] @font-lock-function-name-face)
+     (struct_item name: [(identifier) (raw_identifier)] @font-lock-type-face)
+     (enum_item name: [(identifier) (raw_identifier)] @font-lock-type-face)
+     (trait_item name: [(identifier) (raw_identifier)] @font-lock-type-face)
+     (type_item name: [(identifier) (raw_identifier)] @font-lock-type-face)
+     (service_item name: [(identifier) (raw_identifier)] @font-lock-type-face)
+     (layer_item name: [(identifier) (raw_identifier)] @font-lock-type-face)
+     (bundle_item name: [(identifier) (raw_identifier)] @font-lock-type-face)
+     (const_item name: [(identifier) (raw_identifier)] @font-lock-constant-face)
+     (namespace_item [(identifier) (raw_identifier)] @font-lock-type-face))
+
+   :language 'blood
+   :feature 'keyword
+   `((visibility) @font-lock-keyword-face
+     (quote_open) @font-lock-keyword-face
+     [,@blood-ts-mode--keywords] @font-lock-keyword-face)
+
+   :language 'blood
+   :feature 'string
+   '(;; Fontify quotes and literal chunks individually so expressions
+     ;; inside `${...}' retain full syntax highlighting.
+     (string "\"" @font-lock-string-face)
+     [(string_content)
+      (string_dollar_raw)
+      (raw_string)
+      (block_string)
+      (bytes_string)
+      (c_string)
+      (char)]
+     @font-lock-string-face)
+
+   :language 'blood
+   :feature 'type
+   '((scalar_type) @font-lock-type-face
+     (self_type) @font-lock-type-face
+     ((type_segment (identifier) @font-lock-builtin-face)
+      (:match "\\`\\(?:simd\\|buf\\)\\'" @font-lock-builtin-face))
+     (type_segment [(identifier) (raw_identifier)] @font-lock-type-face)
+     (type_parameter name: [(identifier) (raw_identifier)] @font-lock-type-face)
+     (manifest_item ["Package" "Workspace"] @font-lock-type-face)
+     (construct_expr (path (path_segment name: [(identifier) (raw_identifier)] @font-lock-type-face)))
+     (construct_expr (member_expr property: [(identifier) (raw_identifier)] @font-lock-type-face)))
+
+   :language 'blood
+   :feature 'escape-sequence
+   '((escape_sequence) @font-lock-escape-face
+     (string_dollar) @font-lock-escape-face)
+
+   :language 'blood
+   :feature 'attribute
+   '((attribute "@" @font-lock-preprocessor-face)
+     (attribute [(identifier) (raw_identifier)] @font-lock-preprocessor-face)
+     (pin) @font-lock-preprocessor-face)
+
+   :language 'blood
+   :feature 'constant
+   '((boolean) @font-lock-constant-face
+     (variant name: [(identifier) (raw_identifier)] @font-lock-constant-face)
+     (implicit_variant) @font-lock-constant-face)
+
+   :language 'blood
+   :feature 'number
+   '((number) @font-lock-number-face)
+
+   :language 'blood
+   :feature 'function
+   '((call_expr
+      function: (primary (path (path_segment name: [(identifier) (raw_identifier)] @font-lock-function-call-face))))
+     (call_expr
+      function: (member_expr property: [(identifier) (raw_identifier)] @font-lock-function-call-face))
+     (generic_call_expr
+      function: (primary (path (path_segment name: [(identifier) (raw_identifier)] @font-lock-function-call-face))))
+     (generic_call_expr
+      function: (member_expr property: [(identifier) (raw_identifier)] @font-lock-function-call-face)))
+
+   :language 'blood
+   :feature 'property
+   '((field name: [(identifier) (raw_identifier)] @font-lock-property-name-face)
+     (field_initializer name: [(identifier) (raw_identifier)] @font-lock-property-use-face)
+     (member_expr property: [(identifier) (raw_identifier)] @font-lock-property-use-face))
+
+   :language 'blood
+   :feature 'variable
+   '((self) @font-lock-builtin-face
+     (interpolation_name) @font-lock-variable-use-face
+     (dollar_hole) @font-lock-variable-use-face
+     (parameter name: [(identifier) (raw_identifier)] @font-lock-variable-name-face)
+     (closure_parameter name: [(identifier) (raw_identifier)] @font-lock-variable-name-face)
+     (block_params name: [(identifier) (raw_identifier)] @font-lock-variable-name-face)
+     (loop_state name: [(identifier) (raw_identifier)] @font-lock-variable-name-face)
+     (let_member name: [(identifier) (raw_identifier)] @font-lock-variable-name-face)
+     (let_statement
+      pattern: (primary (path (path_segment name: [(identifier) (raw_identifier)] @font-lock-variable-name-face))))
+     (raw_identifier) @font-lock-variable-use-face)
+
+   :language 'blood
+   :feature 'operator
+   `([,@blood-ts-mode--operators] @font-lock-operator-face)
+
+   :language 'blood
+   :feature 'bracket
+   '(["(" ")" "[" "]" "{" "}"] @font-lock-bracket-face)
+
+   :language 'blood
+   :feature 'delimiter
+   '(["," ";" ":" "::" "."] @font-lock-delimiter-face)
+
+   :language 'blood
+   :feature 'misc-punctuation
+   '((interpolation_expression) @blood-ts-mode--fontify-interpolation)))
+
+;;;; Tree-sitter indentation
+
+(defvar blood-ts-mode--indent-rules
+  `((blood
+     ((parent-is "\\`source_file\\'") column-0 0)
+     ;; Never re-indent inside multiline strings.
+     ((parent-is ,(rx bos (or "string" "raw_string" "block_string") eos)) no-indent 0)
+     ((node-is ,(rx bos (or "string_content" "block_string" "raw_string") eos)) no-indent 0)
+     ;; Closing brackets align with the line that opened their parent.
+     ((node-is "\\`}\\'") parent-bol 0)
+     ((node-is "\\`)\\'") parent-bol 0)
+     ((node-is "\\`]\\'") parent-bol 0)
+     ;; `else' and `catch' align with the opening `if'/`for'/`let'/`try'.
+     ((node-is "\\`else\\'") parent-bol 0)
+     ((node-is "\\`catch\\'") parent-bol 0)
+     ;; Function/effect/contract clauses.
+     ((node-is ,(rx bos (or "needs_clause" "fails_clause" "where_clause"
+                            "requires_clause" "ensures_clause" "from_clause")
+                    eos))
+      parent-bol blood-ts-mode-indent-offset)
+     ;; Method chains starting with `.'.
+     ((and (parent-is "\\`member_expr\\'") (node-is "\\`\\.\\'"))
+      parent-bol blood-ts-mode-indent-offset)
+     ;; Standard brace, bracket, and parenthesis containers.
+     ((parent-is ,(rx bos
+                      (or "block"
+                          "struct_item"
+                          "enum_item"
+                          "trait_item"
+                          "impl_item"
+                          "service_item"
+                          "layer_item"
+                          "manifest_item"
+                          "match_expr"
+                          "catch_expr"
+                          "try_expr"
+                          "construct_expr"
+                          "brace_list"
+                          "list_expr"
+                          "tuple_expr"
+                          "parameters"
+                          "type_parameters"
+                          "type_arguments"
+                          "call_expr"
+                          "generic_call_expr"
+                          "all_expr"
+                          "race_expr"
+                          "provide_expr"
+                          "attribute"
+                          "variant")
+                      eos))
+      parent-bol blood-ts-mode-indent-offset)
+     ;; Match / catch arm bodies spanning multiple lines.
+     ((parent-is ,(rx bos (or "match_arm" "catch_arm") eos))
+      parent-bol blood-ts-mode-indent-offset)
+     ;; Multiline statements and assignments.
+     ((parent-is ,(rx bos (or "let_statement" "const_item" "assignment_expr" "binary_expr") eos))
+      parent-bol blood-ts-mode-indent-offset)
+     ;; Empty lines inside containers.
+     (no-node parent-bol blood-ts-mode-indent-offset)))
+  "Tree-sitter indentation rules for `blood-ts-mode'.")
+
+;;;; Defun navigation & Imenu
+
+(defconst blood-ts-mode--defun-type-regexp
+  (rx bos
+      (or "fn_item"
+          "struct_item"
+          "enum_item"
+          "trait_item"
+          "impl_item"
+          "type_item"
+          "const_item"
+          "service_item"
+          "layer_item"
+          "bundle_item"
+          "test_item"
+          "namespace_item")
+      eos)
+  "Regexp matching Tree-sitter node types treated as defuns in Blood.")
+
+(defun blood-ts-mode--dotted-field-name (node field)
+  "Extract the full text spanning all children of NODE with FIELD name.
+This preserves dotted Blood item names such as `Point.new'."
+  (let ((count (treesit-node-child-count node))
+        (first nil)
+        (last nil))
+    (dotimes (i count)
+      (when (equal (treesit-node-field-name-for-child node i) field)
+        (let ((child (treesit-node-child node i)))
+          (unless first (setq first child))
+          (setq last child))))
+    (when (and first last)
+      (buffer-substring-no-properties (treesit-node-start first)
+                                      (treesit-node-end last)))))
+
+(defun blood-ts-mode--defun-name (node)
+  "Return a human-readable defun name for Tree-sitter NODE."
+  (pcase (treesit-node-type node)
+    ((or "fn_item" "struct_item" "enum_item" "trait_item" "type_item"
+         "const_item" "service_item" "layer_item" "bundle_item")
+     (blood-ts-mode--dotted-field-name node "name"))
+    ("impl_item"
+     (let ((trait (treesit-node-child-by-field-name node "trait"))
+           (type (treesit-node-child-by-field-name node "type")))
+       (cond
+        ((and trait type)
+         (format "%s for %s"
+                 (treesit-node-text trait t)
+                 (treesit-node-text type t)))
+        (trait (treesit-node-text trait t))
+        (type (treesit-node-text type t)))))
+    ("test_item"
+     (when-let* ((name-node (treesit-node-child-by-field-name node "name")))
+       (string-trim (treesit-node-text name-node t) "\"" "\"")))
+    ("namespace_item"
+     (let ((children (treesit-node-children node t)))
+       (when children
+         (buffer-substring-no-properties
+          (treesit-node-start (car children))
+          (treesit-node-end (car (last children)))))))))
+
+(defvar blood-ts-mode--imenu-settings
+  '(("Function" "\\`fn_item\\'" nil nil)
+    ("Struct" "\\`struct_item\\'" nil nil)
+    ("Enum" "\\`enum_item\\'" nil nil)
+    ("Trait" "\\`trait_item\\'" nil nil)
+    ("Impl" "\\`impl_item\\'" nil nil)
+    ("Service" "\\`service_item\\'" nil nil)
+    ("Layer" "\\`layer_item\\'" nil nil)
+    ("Bundle" "\\`bundle_item\\'" nil nil)
+    ("Type" "\\`type_item\\'" nil nil)
+    ("Const" "\\`const_item\\'" nil nil)
+    ("Test" "\\`test_item\\'" nil nil)
+    ("Namespace" "\\`namespace_item\\'" nil nil))
+  "Imenu configuration for `blood-ts-mode'.")
+
+;;;; Project root & Compilation integration
+
+(defun blood-ts-mode-project-root (&optional dir)
+  "Find the enclosing Blood project root starting from DIR.
+Checks `workspace.blood' before `package.blood', then `.git',
+matching `blood lsp' root resolution."
+  (let ((base (or dir default-directory)))
+    (or (locate-dominating-file base "workspace.blood")
+        (locate-dominating-file base "package.blood")
+        (locate-dominating-file base ".git")
+        base)))
+
+(defvar blood-ts-mode--compilation-error-regexp-alist
+  '((blood-compact
+     "^[ \t]*-->[ \t]+\\([^:\n]+\\):\\([0-9]+\\):\\([0-9]+\\)"
+     1 2 3)
+    (blood-pretty
+     "^[ \t]*╭╴\\([^:\n]+\\):\\([0-9]+\\):\\([0-9]+\\)"
+     1 2 3)
+    (blood-at
+     " at \\([^:\n ]+\\.blood\\):\\([0-9]+\\):\\([0-9]+\\)"
+     1 2 3))
+  "Compilation error regexps for Blood compiler diagnostics.")
+
+(with-eval-after-load 'compile
+  (dolist (entry blood-ts-mode--compilation-error-regexp-alist)
+    (add-to-list 'compilation-error-regexp-alist-alist entry)
+    (add-to-list 'compilation-error-regexp-alist (car entry))))
+
+(with-eval-after-load 'project
+  (when (boundp 'project-vc-extra-root-markers)
+    (add-to-list 'project-vc-extra-root-markers "workspace.blood")
+    (add-to-list 'project-vc-extra-root-markers "package.blood")))
+
+;;;; Interactive Blood CLI commands
+
+(defun blood-ts-mode--compile (args)
+  "Run `blood' with ARGS in the Blood project root using `compile'."
+  (let* ((default-directory (blood-ts-mode-project-root))
+         (cmd (mapconcat #'shell-quote-argument
+                         (cons blood-ts-mode-executable args)
+                         " ")))
+    (compile cmd)))
+
+(defun blood-ts-mode-check ()
+  "Run `blood check' in the current Blood project."
+  (interactive)
+  (blood-ts-mode--compile '("check")))
+
+(defun blood-ts-mode-test (&optional extra-args)
+  "Run `blood test' in the current Blood project.
+With a prefix argument, prompt for EXTRA-ARGS."
+  (interactive
+   (when current-prefix-arg
+     (list (split-string-and-unquote (read-string "blood test args: ")))))
+  (blood-ts-mode--compile (cons "test" extra-args)))
+
+(defun blood-ts-mode-test-file ()
+  "Run `blood test' targeting the current buffer's file."
+  (interactive)
+  (unless buffer-file-name
+    (user-error "Current buffer is not visiting a file"))
+  (let* ((root (blood-ts-mode-project-root))
+         (rel (file-relative-name buffer-file-name root)))
+    (blood-ts-mode--compile (list "test" rel))))
+
+(defun blood-ts-mode--enclosing-test-name ()
+  "Return the name of the enclosing Blood `test'/`prop' or `fn' at point."
+  (when-let* ((node (treesit-node-at (point)))
+              (item (treesit-parent-until
+                     node
+                     (lambda (n)
+                       (member (treesit-node-type n) '("test_item" "fn_item")))
+                     t)))
+    (blood-ts-mode--defun-name item)))
+
+(defun blood-ts-mode-test-at-point ()
+  "Run `blood test' filtered to the test or function at point."
+  (interactive)
+  (let ((name (blood-ts-mode--enclosing-test-name)))
+    (unless name
+      (user-error "No enclosing Blood test or function found at point"))
+    (blood-ts-mode--compile (list "test" "-k" name))))
+
+(defun blood-ts-mode-lint ()
+  "Run `blood lint' in the current Blood project."
+  (interactive)
+  (blood-ts-mode--compile '("lint")))
+
+(defun blood-ts-mode-build ()
+  "Run `blood build' in the current Blood project."
+  (interactive)
+  (blood-ts-mode--compile '("build")))
+
+(defun blood-ts-mode-run ()
+  "Run `blood run' in the current Blood project."
+  (interactive)
+  (blood-ts-mode--compile '("run")))
+
+(defun blood-ts-mode-show-at-point (symbol)
+  "Display `blood show --sig --docs' for SYMBOL (defaults to symbol at point)."
+  (interactive
+   (let ((default (thing-at-point 'symbol t)))
+     (list (read-string
+            (if default
+                (format "blood show (default %s): " default)
+              "blood show: ")
+            nil nil default))))
+  (when (string-empty-p symbol)
+    (user-error "No symbol specified"))
+  (let ((default-directory (blood-ts-mode-project-root))
+        (buf (get-buffer-create "*blood-show*")))
+    (with-current-buffer buf
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (call-process blood-ts-mode-executable nil t nil
+                      "show" "--sig" "--docs" symbol)
+        (goto-char (point-min))
+        (special-mode)))
+    (display-buffer buf)))
+
+(defconst blood-ts-mode--guide-topics
+  '("overview" "std" "language" "ownership" "effects" "bytes"
+    "packages" "concurrency" "testing" "ui" "perf" "ffi"
+    "style" "naming" "traps" "upgrading")
+  "Built-in `blood guide' topics.")
+
+(defun blood-ts-mode-guide (topic)
+  "Display `blood guide TOPIC' in a help buffer."
+  (interactive
+   (list (completing-read "Blood guide topic: "
+                          blood-ts-mode--guide-topics nil nil nil nil "overview")))
+  (let ((buf (get-buffer-create (format "*blood-guide: %s*" topic))))
+    (with-current-buffer buf
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (call-process blood-ts-mode-executable nil t nil "guide" topic)
+        (goto-char (point-min))
+        (special-mode)))
+    (display-buffer buf)))
+
+;;;###autoload
+(defun blood-ts-mode-install-grammar ()
+  "Install the official Blood Tree-sitter grammar (`tree-sitter-blood').
+Requires Emacs 29.1+ built with Tree-sitter (ABI 15+) and a C compiler."
+  (interactive)
+  (unless (treesit-available-p)
+    (user-error "This Emacs was not built with Tree-sitter support"))
+  (when (and (fboundp 'treesit-library-abi-version)
+             (< (treesit-library-abi-version) 15))
+    (user-error "Blood's Tree-sitter grammar requires ABI 15, but this Emacs supports up to ABI %d"
+                (treesit-library-abi-version)))
+  (setf (alist-get 'blood treesit-language-source-alist)
+        (list blood-ts-mode-grammar-repository))
+  (treesit-install-language-grammar 'blood)
+  (when (and (derived-mode-p 'blood-ts-mode)
+             (treesit-ready-p 'blood t))
+    (blood-ts-mode))
+  (message "Installed Tree-sitter grammar for Blood."))
+
+;;;; Major mode definition
+
+(defvar-keymap blood-ts-mode-map
+  :doc "Keymap for `blood-ts-mode'."
+  "C-c C-c" #'blood-ts-mode-check
+  "C-c C-t" #'blood-ts-mode-test
+  "C-c C-f" #'blood-ts-mode-test-file
+  "C-c C-p" #'blood-ts-mode-test-at-point
+  "C-c C-l" #'blood-ts-mode-lint
+  "C-c C-b" #'blood-ts-mode-build
+  "C-c C-r" #'blood-ts-mode-run
+  "C-c C-d" #'blood-ts-mode-show-at-point
+  "C-c C-g" #'blood-ts-mode-guide)
+
+;;;###autoload
+(define-derived-mode blood-ts-mode prog-mode "Blood"
+  "Major mode for editing Blood source files, powered by Tree-sitter.
+
+Requires Emacs 29.1+ with Tree-sitter (ABI 15+) and the official
+`tree-sitter-blood' grammar installed.  Run
+`\\[blood-ts-mode-install-grammar]' to compile and install the grammar."
+  :syntax-table blood-ts-mode-syntax-table
+  :group 'blood-ts
+  ;; Comments (`//' and `///' only; Blood refuses `/* */').
+  (setq-local comment-start "// ")
+  (setq-local comment-end "")
+  (setq-local comment-start-skip "//+\\s-*")
+  (setq-local comment-use-syntax t)
+  (setq-local comment-multi-line nil)
+  (setq-local parse-sexp-ignore-comments t)
+  (setq-local adaptive-fill-regexp "[ \t]*///?[ \t]*")
+  (setq-local syntax-propertize-function #'blood-ts-mode--syntax-propertize)
+  ;; Indentation & electric characters.
+  (setq-local indent-tabs-mode nil)
+  (setq-local tab-width blood-ts-mode-indent-offset)
+  (setq-local electric-indent-chars
+              (append '(?\{ ?\} ?\( ?\) ?\[ ?\] ?\n) electric-indent-chars))
+  (setq-local prettify-symbols-alist blood-ts-mode-prettify-symbols-alist)
+
+  (if (not (treesit-ready-p 'blood))
+      (message "Blood Tree-sitter grammar not available; run M-x blood-ts-mode-install-grammar")
+    (treesit-parser-create 'blood)
+    ;; Font-lock
+    (setq-local treesit-font-lock-settings (blood-ts-mode--font-lock-settings))
+    (setq-local treesit-font-lock-feature-list
+                '((comment definition)
+                  (keyword string type)
+                  (attribute constant escape-sequence function number property variable)
+                  (bracket delimiter operator misc-punctuation)))
+    ;; Indentation
+    (setq-local treesit-simple-indent-rules blood-ts-mode--indent-rules)
+    ;; Navigation, Imenu & Outline
+    (setq-local treesit-defun-type-regexp blood-ts-mode--defun-type-regexp)
+    (setq-local treesit-defun-name-function #'blood-ts-mode--defun-name)
+    (setq-local treesit-simple-imenu-settings blood-ts-mode--imenu-settings)
+    (setq-local treesit-outline-predicate blood-ts-mode--defun-type-regexp)
+    ;; Emacs 30+ structural navigation things.
+    (when (boundp 'treesit-thing-settings)
+      (setq-local treesit-thing-settings
+                  `((blood
+                     (sexp (not ,(rx bos (or "{" "}" "[" "]" "(" ")" "," ";") eos)))
+                     (list ,(rx bos
+                                (or "block" "parameters" "type_parameters" "type_arguments"
+                                    "list_expr" "tuple_expr" "brace_list" "construct_expr"
+                                    "match_expr" "struct_item" "enum_item" "trait_item"
+                                    "impl_item" "service_item" "layer_item" "manifest_item")
+                                eos))
+                     (sentence ,(rx bos (or "statement" "let_statement" "defer_statement"
+                                            "match_arm" "catch_arm" "field" "variant")
+                                    eos))
+                     (text ,(rx bos (or "line_comment" "doc_comment" "string"
+                                        "raw_string" "block_string")
+                                eos))))))
+    (treesit-major-mode-setup)))
+
+;;;; Language Server (Eglot) integration
+
+(with-eval-after-load 'eglot
+  (add-to-list 'eglot-server-programs
+               `(blood-ts-mode . ,(lambda (_interactive _project)
+                                    blood-ts-mode-lsp-command))))
+
+;;;; Auto-mode registration
+
+;;;###autoload
+(when (treesit-available-p)
+  (add-to-list 'auto-mode-alist '("\\.blood\\'" . blood-ts-mode)))
+
+(provide 'blood-ts-mode)
+;;; blood-ts-mode.el ends here

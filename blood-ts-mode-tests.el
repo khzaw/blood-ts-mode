@@ -1,0 +1,196 @@
+;;; blood-ts-mode-tests.el --- ERT tests for blood-ts-mode -*- lexical-binding: t; -*-
+
+;;; Commentary:
+
+;; Unit tests for `blood-ts-mode' covering Tree-sitter font-lock,
+;; indentation, Imenu, defun names, syntax propertization, and
+;; compilation error matching.
+
+;;; Code:
+
+(require 'ert)
+(require 'treesit)
+(require 'blood-ts-mode)
+
+(defun blood-ts-mode-tests--require-grammar ()
+  "Skip the current test if the `blood' Tree-sitter grammar is unavailable."
+  (unless (treesit-ready-p 'blood t)
+    (ert-skip "Blood Tree-sitter grammar (ABI 15+) not available")))
+
+(defun blood-ts-mode-tests--face-at (substr)
+  "Return the text property `face' at the start of SUBSTR in the current buffer."
+  (save-excursion
+    (goto-char (point-min))
+    (should (search-forward substr nil t))
+    (get-text-property (match-beginning 0) 'face)))
+
+(ert-deftest blood-ts-mode-font-lock-test ()
+  (blood-ts-mode-tests--require-grammar)
+  (let ((treesit-font-lock-level 4))
+    (with-temp-buffer
+      (insert "/// Doc comment\n"
+            "// Line comment\n"
+            "namespace app.core\n"
+            "@derive(Copy)\n"
+            "@#deadbeef\n"
+            "pub linear struct Point<T> {\n"
+            "    pub x: buf<T>,\n"
+            "    y: u64 = 42,\n"
+            "}\n"
+            "pub fn Point.new(x: u64) -> Point<u64>\n"
+            "    needs { std.sys.Fs }\n"
+            "    fails { NotFound }\n"
+            "{\n"
+            "    let s = \"hi $name (${user.age + 1})\\n$$\"\n"
+            "    let v = .Some(x)\n"
+            "    let n = s.len()\n"
+            "    let a = self.count\n"
+            "    Point { x, y: n }\n"
+            "}\n")
+    (blood-ts-mode)
+    (font-lock-ensure)
+    (should (eq (blood-ts-mode-tests--face-at "/// Doc comment") 'font-lock-doc-face))
+    (should (eq (blood-ts-mode-tests--face-at "// Line comment") 'font-lock-comment-face))
+    (should (eq (blood-ts-mode-tests--face-at "namespace") 'font-lock-keyword-face))
+    (should (eq (blood-ts-mode-tests--face-at "@derive") 'font-lock-preprocessor-face))
+    (should (eq (blood-ts-mode-tests--face-at "@#deadbeef") 'font-lock-preprocessor-face))
+    (should (eq (blood-ts-mode-tests--face-at "linear") 'font-lock-keyword-face))
+    (should (eq (blood-ts-mode-tests--face-at "buf") 'font-lock-builtin-face))
+    (should (eq (blood-ts-mode-tests--face-at "u64") 'font-lock-type-face))
+    (should (eq (blood-ts-mode-tests--face-at "42") 'font-lock-number-face))
+    (should (eq (blood-ts-mode-tests--face-at "Point.new") 'font-lock-function-name-face))
+    (should (eq (blood-ts-mode-tests--face-at "needs") 'font-lock-keyword-face))
+    (should (eq (blood-ts-mode-tests--face-at "fails") 'font-lock-keyword-face))
+    (should (eq (blood-ts-mode-tests--face-at "\"hi ") 'font-lock-string-face))
+    (should (eq (blood-ts-mode-tests--face-at "$name") 'font-lock-variable-use-face))
+    (should (eq (blood-ts-mode-tests--face-at "${") 'font-lock-misc-punctuation-face))
+    (should (eq (blood-ts-mode-tests--face-at "1})") 'font-lock-number-face))
+    (should (eq (blood-ts-mode-tests--face-at "\\n") 'font-lock-escape-face))
+    (should (eq (blood-ts-mode-tests--face-at "$$") 'font-lock-escape-face))
+    (should (eq (blood-ts-mode-tests--face-at ".Some") 'font-lock-constant-face))
+    (should (eq (blood-ts-mode-tests--face-at "len()") 'font-lock-function-call-face))
+    (should (eq (blood-ts-mode-tests--face-at "self.count") 'font-lock-builtin-face))
+    (should (eq (blood-ts-mode-tests--face-at "count") 'font-lock-property-use-face)))))
+
+(ert-deftest blood-ts-mode-indent-test ()
+  (blood-ts-mode-tests--require-grammar)
+  (let ((expected
+         (concat
+          "pub struct Point {\n"
+          "    pub x: u64,\n"
+          "    pub y: u64,\n"
+          "}\n"
+          "\n"
+          "pub enum Color {\n"
+          "    Red,\n"
+          "    Rgb(u8, u8, u8),\n"
+          "}\n"
+          "\n"
+          "pub fn demo(\n"
+          "    a: u64,\n"
+          "    b: u64,\n"
+          ") -> u64\n"
+          "    needs { std.sys.Fs }\n"
+          "    fails { NotFound }\n"
+          "{\n"
+          "    provide { std.sys.Host } {\n"
+          "        if a > b {\n"
+          "            match a {\n"
+          "                0 => 1,\n"
+          "                _ => a,\n"
+          "            }\n"
+          "        } else {\n"
+          "            try {\n"
+          "                b\n"
+          "            } catch {\n"
+          "                _ => 0,\n"
+          "            }\n"
+          "        }\n"
+          "    }\n"
+          "}\n")))
+    (with-temp-buffer
+      (insert (replace-regexp-in-string "^ +" "" expected))
+      (blood-ts-mode)
+      (indent-region (point-min) (point-max))
+      (should (equal (buffer-string) expected)))))
+
+(ert-deftest blood-ts-mode-manifest-test ()
+  (blood-ts-mode-tests--require-grammar)
+  (let ((expected (concat "Package {\n"
+                          "    name: \"demo\",\n"
+                          "    version: \"0.1.0\",\n"
+                          "}\n")))
+    (let ((treesit-font-lock-level 4))
+      (with-temp-buffer
+        (insert (replace-regexp-in-string "^ +" "" expected))
+        (blood-ts-mode)
+        (font-lock-ensure)
+        (indent-region (point-min) (point-max))
+        (should (equal (buffer-string) expected))
+        (should (eq (blood-ts-mode-tests--face-at "Package") 'font-lock-type-face))
+        (should (eq (blood-ts-mode-tests--face-at "name:") 'font-lock-property-use-face))))))
+
+(ert-deftest blood-ts-mode-block-string-indent-preserved-test ()
+  (blood-ts-mode-tests--require-grammar)
+  (let ((src (concat "pub fn msg() -> str {\n"
+                     "    \"\"\"\n"
+                     "  keep two spaces\n"
+                     "        keep eight spaces\n"
+                     "    \"\"\"\n"
+                     "}\n")))
+    (with-temp-buffer
+      (insert src)
+      (blood-ts-mode)
+      (indent-region (point-min) (point-max))
+      (should (equal (buffer-string) src)))))
+
+(ert-deftest blood-ts-mode-imenu-and-defun-name-test ()
+  (blood-ts-mode-tests--require-grammar)
+  (with-temp-buffer
+    (insert "namespace app.core\n"
+            "pub struct Point<T> { pub x: T }\n"
+            "pub fn Point.new(x: u64) -> Point<u64> { Point { x } }\n"
+            "impl Show for Point<u64> { pub fn show(p: Point<u64>) -> str { \"ok\" } }\n"
+            "service Clock { fn now() -> u64 }\n"
+            "layer LiveClock: Clock { fn now() -> u64 = 0 }\n"
+            "bundle Default = { Clock }\n"
+            "test \"creates point\" { assert true }\n")
+    (blood-ts-mode)
+    (let ((index (funcall imenu-create-index-function)))
+      (should (assoc "Point.new" (cdr (assoc "Function" index))))
+      (should (assoc "Point" (cdr (assoc "Struct" index))))
+      (should (assoc "Show for Point<u64>" (cdr (assoc "Impl" index))))
+      (should (assoc "Clock" (cdr (assoc "Service" index))))
+      (should (assoc "LiveClock" (cdr (assoc "Layer" index))))
+      (should (assoc "Default" (cdr (assoc "Bundle" index))))
+      (should (assoc "creates point" (cdr (assoc "Test" index))))
+      (should (assoc "app.core" (cdr (assoc "Namespace" index)))))
+    (goto-char (point-min))
+    (search-forward "assert true")
+    (should (equal (blood-ts-mode--enclosing-test-name) "creates point"))))
+
+(ert-deftest blood-ts-mode-syntax-propertize-raw-string-test ()
+  (with-temp-buffer
+    (insert "let s = r#\"has \"quote\" and \\\"#\nlet x = 1\n")
+    (set-syntax-table blood-ts-mode-syntax-table)
+    (setq-local syntax-propertize-function #'blood-ts-mode--syntax-propertize)
+    (syntax-propertize (point-max))
+    (goto-char (point-min))
+    (search-forward "let x")
+    ;; After the raw string closes, point must no longer be inside a string.
+    (should-not (nth 3 (syntax-ppss)))))
+
+(ert-deftest blood-ts-mode-compilation-regexp-test ()
+  (dolist (sample '("  --> main.blood:15:23\n"
+                    "   ╭╴main.blood:15:23 ╶────── type_mismatch\n"
+                    "[check] rejected type_mismatch at main.blood:15:23 (expr 0)\n"))
+    (let ((matched nil))
+      (dolist (entry blood-ts-mode--compilation-error-regexp-alist)
+        (when (string-match (nth 1 entry) sample)
+          (setq matched (list (match-string 1 sample)
+                              (match-string 2 sample)
+                              (match-string 3 sample)))))
+      (should (equal matched '("main.blood" "15" "23"))))))
+
+(provide 'blood-ts-mode-tests)
+;;; blood-ts-mode-tests.el ends here
