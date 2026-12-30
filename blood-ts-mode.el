@@ -259,15 +259,26 @@ Respects OVERRIDE, START, and END."
 
    :language 'blood
    :feature 'definition
-   '((fn_item name: [(identifier) (raw_identifier)] @font-lock-function-name-face)
-     (struct_item name: [(identifier) (raw_identifier)] @font-lock-type-face)
-     (enum_item name: [(identifier) (raw_identifier)] @font-lock-type-face)
-     (trait_item name: [(identifier) (raw_identifier)] @font-lock-type-face)
-     (type_item name: [(identifier) (raw_identifier)] @font-lock-type-face)
-     (service_item name: [(identifier) (raw_identifier)] @font-lock-type-face)
-     (layer_item name: [(identifier) (raw_identifier)] @font-lock-type-face)
-     (bundle_item name: [(identifier) (raw_identifier)] @font-lock-type-face)
-     (const_item name: [(identifier) (raw_identifier)] @font-lock-constant-face)
+   '(;; `field('name', $._bare_path)' repeats `name' on every dotted segment,
+     ;; and a `name:' query only matches the first.  Anchor on the trailing
+     ;; header node so `fn Type.method' highlights `method' as function-name
+     ;; first, then the following rule colors prefix segments (`Type') as type.
+     (fn_item
+      [(identifier) (raw_identifier)] @font-lock-function-name-face
+      :anchor
+      [(type_parameters) (parameters)]))
+
+   :language 'blood
+   :feature 'definition
+   '((fn_item [(identifier) (raw_identifier)] @font-lock-type-face)
+     (struct_item [(identifier) (raw_identifier)] @font-lock-type-face)
+     (enum_item [(identifier) (raw_identifier)] @font-lock-type-face)
+     (trait_item [(identifier) (raw_identifier)] @font-lock-type-face)
+     (type_item [(identifier) (raw_identifier)] @font-lock-type-face)
+     (service_item [(identifier) (raw_identifier)] @font-lock-type-face)
+     (layer_item [(identifier) (raw_identifier)] @font-lock-type-face)
+     (bundle_item [(identifier) (raw_identifier)] @font-lock-type-face)
+     (const_item [(identifier) (raw_identifier)] @font-lock-constant-face)
      (namespace_item [(identifier) (raw_identifier)] @font-lock-type-face))
 
    :language 'blood

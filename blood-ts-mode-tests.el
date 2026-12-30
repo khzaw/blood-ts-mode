@@ -46,7 +46,9 @@
             "    let n = s.len()\n"
             "    let a = self.count\n"
             "    Point { x, y: n }\n"
-            "}\n")
+            "}\n"
+            "pub fn helper() -> u64 { 0 }\n"
+            "pub layer AuditLog.Silent: AuditLog {}\n")
     (blood-ts-mode)
     (font-lock-ensure)
     (should (eq (blood-ts-mode-tests--face-at "/// Doc comment") 'font-lock-doc-face))
@@ -58,7 +60,11 @@
     (should (eq (blood-ts-mode-tests--face-at "buf") 'font-lock-builtin-face))
     (should (eq (blood-ts-mode-tests--face-at "u64") 'font-lock-type-face))
     (should (eq (blood-ts-mode-tests--face-at "42") 'font-lock-number-face))
-    (should (eq (blood-ts-mode-tests--face-at "Point.new") 'font-lock-function-name-face))
+    (should (eq (blood-ts-mode-tests--face-at "Point.new") 'font-lock-type-face))
+    (should (eq (blood-ts-mode-tests--face-at "new(x:") 'font-lock-function-name-face))
+    (should (eq (blood-ts-mode-tests--face-at "helper()") 'font-lock-function-name-face))
+    (should (eq (blood-ts-mode-tests--face-at "AuditLog.Silent") 'font-lock-type-face))
+    (should (eq (blood-ts-mode-tests--face-at "Silent:") 'font-lock-type-face))
     (should (eq (blood-ts-mode-tests--face-at "needs") 'font-lock-keyword-face))
     (should (eq (blood-ts-mode-tests--face-at "fails") 'font-lock-keyword-face))
     (should (eq (blood-ts-mode-tests--face-at "\"hi ") 'font-lock-string-face))
