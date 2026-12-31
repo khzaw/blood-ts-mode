@@ -597,5 +597,15 @@ A name that ends in a slash is created as a directory."
           (should (equal used '(blood "https://example.invalid/later")))
           (should (= (length treesit-language-source-alist) 1)))))))
 
+(ert-deftest blood-ts-mode-lsp-command-test ()
+  "The language server uses the configured executable unless overridden."
+  (require 'eglot)
+  (let ((contact (cdr (assq 'blood-ts-mode eglot-server-programs)))
+        (blood-ts-mode-executable "/opt/blood"))
+    (should (functionp contact))
+    (should (equal (funcall contact nil nil) '("/opt/blood" "lsp")))
+    (let ((blood-ts-mode-lsp-command '("other" "--stdio")))
+      (should (equal (funcall contact nil nil) '("other" "--stdio"))))))
+
 (provide 'blood-ts-mode-tests)
 ;;; blood-ts-mode-tests.el ends here

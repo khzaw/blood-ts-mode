@@ -103,9 +103,11 @@
   :type 'string
   :group 'blood-ts)
 
-(defcustom blood-ts-mode-lsp-command '("blood" "lsp")
-  "Command and arguments used to start the Blood language server."
-  :type '(repeat string)
+(defcustom blood-ts-mode-lsp-command nil
+  "Command and arguments used to start the Blood language server.
+If nil, run `blood-ts-mode-executable' with the argument \"lsp\"."
+  :type '(choice (const :tag "Use `blood-ts-mode-executable'" nil)
+                 (repeat :tag "Command and arguments" string))
   :group 'blood-ts)
 
 (defcustom blood-ts-mode-grammar-repository
@@ -942,10 +944,14 @@ Requires Emacs 29.1+ with Tree-sitter (ABI 15+) and the official
 
 ;;;; Language Server (Eglot) integration
 
+(defun blood-ts-mode--lsp-contact (&rest _)
+  "Return the command that starts the Blood language server."
+  (or blood-ts-mode-lsp-command
+      (list blood-ts-mode-executable "lsp")))
+
 (with-eval-after-load 'eglot
   (add-to-list 'eglot-server-programs
-               `(blood-ts-mode . ,(lambda (_interactive _project)
-                                    blood-ts-mode-lsp-command))))
+               '(blood-ts-mode . blood-ts-mode--lsp-contact)))
 
 ;;;; Auto-mode registration
 

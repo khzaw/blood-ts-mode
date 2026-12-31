@@ -11,7 +11,7 @@ Tree-sitter major mode for the [Blood](https://github.com/anomalyco/blood) progr
   - `@derive` attributes, `@#hash` pins, `.Some`/`.None` implicit variants, `r#` raw identifiers, `buf`/`simd` builtins, and `package.blood` / `workspace.blood` manifests
 - **Tree-sitter indentation** (4 spaces by default; preserves whitespace inside multiline block/raw strings)
 - **Structural navigation, Imenu & Outline**: dotted item names (`Point.new`), `impl Trait for Type`, `test`/`prop`, `service`, `layer`, `bundle`, `namespace`, plus Emacs 30+ `treesit-thing-settings`
-- **Eglot (`blood lsp`) & `project.el` integration**: automatically registers `blood lsp` and recognizes `workspace.blood` and `package.blood` as project roots
+- **Eglot (`blood lsp`) & `project.el` integration**: automatically registers `blood lsp` and uses the enclosing `workspace.blood`, or else `package.blood`, as the project root
 - **Blood CLI commands & `compilation-mode` error jumping** (`next-error` / `M-g n`)
 
 ## Requirements
@@ -63,6 +63,8 @@ M-x blood-ts-mode-install-grammar
 
 (Or `M-x treesit-install-language-grammar RET blood RET`.)
 
+To use a fork or pin a revision, add your own `blood` entry to `treesit-language-source-alist`; it takes precedence.
+
 ## Language Server (`blood lsp`)
 
 `blood-ts-mode` automatically registers `blood lsp` with `eglot`. To start Eglot automatically in Blood buffers:
@@ -90,8 +92,8 @@ M-x blood-ts-mode-install-grammar
 | Variable | Default | Description |
 | --- | --- | --- |
 | `blood-ts-mode-indent-offset` | `4` | Spaces per indentation level |
-| `blood-ts-mode-executable` | `"blood"` | Path or name of the `blood` CLI |
-| `blood-ts-mode-lsp-command` | `'("blood" "lsp")` | Command passed to Eglot |
+| `blood-ts-mode-executable` | `"blood"` | Path or name of the `blood` CLI, also used for the language server |
+| `blood-ts-mode-lsp-command` | `nil` | Command passed to Eglot; `nil` runs `blood-ts-mode-executable` with `lsp` |
 | `blood-ts-mode-grammar-repository` | `"https://github.com/anomalyco/tree-sitter-blood"` | Grammar Git URL |
 
 ## Development
