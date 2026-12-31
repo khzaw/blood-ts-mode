@@ -9,6 +9,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'compile)
 (require 'ert)
 (require 'treesit)
 (require 'blood-ts-mode)
@@ -418,17 +419,59 @@ Propertize CHUNK characters at a time, or all at once if CHUNK is nil."
         (search-forward "\"a")
         (should (nth 3 (syntax-ppss (point))))))))
 
+(defun blood-ts-mode-tests--compilation-messages (output)
+  "Return the (TYPE FILE LINE COLUMN) messages found in compiler OUTPUT."
+  (with-temp-buffer
+    (insert output)
+    (let ((inhibit-message t))
+      (compilation-mode))
+    (compilation--ensure-parse (point-max))
+    (let ((pos (point-min))
+          (messages nil))
+      (while (< pos (point-max))
+        (let ((message (get-text-property pos 'compilation-message)))
+          (when (and message (not (eq message (caar messages))))
+            (let ((loc (compilation--message->loc message)))
+              (push (list message
+                          (pcase (compilation--message->type message)
+                            (0 'info) (1 'warning) (2 'error))
+                          (caar (compilation--loc->file-struct loc))
+                          (compilation--loc->line loc)
+                          (compilation--loc->col loc))
+                    messages))))
+        (setq pos (1+ pos)))
+      (mapcar #'cdr (nreverse messages)))))
+
 (ert-deftest blood-ts-mode-compilation-regexp-test ()
-  (dolist (sample '("  --> main.blood:15:23\n"
-                    "   ╭╴main.blood:15:23 ╶────── type_mismatch\n"
-                    "[check] rejected type_mismatch at main.blood:15:23 (expr 0)\n"))
-    (let ((matched nil))
-      (dolist (entry blood-ts-mode--compilation-error-regexp-alist)
-        (when (string-match (nth 1 entry) sample)
-          (setq matched (list (match-string 1 sample)
-                              (match-string 2 sample)
-                              (match-string 3 sample)))))
-      (should (equal matched '("main.blood" "15" "23"))))))
+  "Each diagnostic printed by Blood 0.0.28 is exactly one error."
+  (dolist
+      (case
+       '(("[check] rejected type_mismatch: expected `u64` (demo.f) at bad.blood:4:5 (expr 0)
+ --> bad.blood:4:5
+  |
+4 |     \"x\"
+error: 1 definition(s) refused\n"
+          (error "bad.blood" 4 5) (info "bad.blood" 4 5))
+         ("[load] rejected unbound_name: nope (sub/bad.blood) at sub/bad.blood:7:37\n"
+          (error "sub/bad.blood" 7 37))
+         ("[access] rejected use_after_move: use of `v` (demo:demo.bad.f) at bad.blood:6:14 (expr 7)
+ --> bad.blood:6:14
+  |
+6 |     eat(move v)
+ at bad.blood:5:14 (expr 5): `v` moved here
+ --> bad.blood:5:14\n"
+          (error "bad.blood" 6 14) (info "bad.blood" 6 14)
+          (info "bad.blood" 5 14) (info "bad.blood" 5 14))
+         ("  fail cases=1: blood failure: assert failed in demo:demo.t.fails here (t_tests.blood:9)\n"
+          (error "t_tests.blood" 9 nil))
+         ("  fail cases=1: blood trap: bounds_check in demo:demo.l.boom at l.blood:6: index 9\n"
+          (error "l.blood" 6 nil))
+         ("   ╭╴main.blood:15:23 ╶────── type_mismatch\n"
+          (error "main.blood" 15 23))
+         ("t_tests.blood:3:1: advice lint[unmarked_copy] (demo.t.P): `struct` holds values\n"
+          (error "t_tests.blood" 3 1))))
+    (should (equal (blood-ts-mode-tests--compilation-messages (car case))
+                   (cdr case)))))
 
 (defmacro blood-ts-mode-tests--with-commands (var &rest body)
   "Run BODY with `compile' recording (DIRECTORY . COMMAND) pairs in VAR."

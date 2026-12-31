@@ -636,14 +636,19 @@ matching `blood lsp' root resolution."
         base)))
 
 (defvar blood-ts-mode--compilation-error-regexp-alist
-  '((blood-compact
+  '(;; "[check] rejected ... at FILE:LINE:COL (expr 0)", "blood trap: ... at
+    ;; FILE:LINE: ..." and "assert failed in ... (FILE:LINE)".  A line that
+    ;; starts with " at" is a note about the preceding error.
+    (blood-at
+     "\\(?:^\\( at \\)\\| at \\|(\\)\\([^:\n ()]+\\.blood\\):\\([0-9]+\\)\\(?::\\([0-9]+\\)\\)?"
+     2 3 4 (nil . 1))
+    ;; The source excerpt repeats the location above it, so it is only
+    ;; informational; otherwise `next-error' would stop at each error twice.
+    (blood-compact
      "^[ \t]*-->[ \t]+\\([^:\n]+\\):\\([0-9]+\\):\\([0-9]+\\)"
-     1 2 3)
+     1 2 3 0)
     (blood-pretty
      "^[ \t]*╭╴\\([^:\n]+\\):\\([0-9]+\\):\\([0-9]+\\)"
-     1 2 3)
-    (blood-at
-     " at \\([^:\n ]+\\.blood\\):\\([0-9]+\\):\\([0-9]+\\)"
      1 2 3))
   "Compilation error regexps for Blood compiler diagnostics.")
 
