@@ -333,6 +333,90 @@
     ;; After the raw string closes, point must no longer be inside a string.
     (should-not (nth 3 (syntax-ppss)))))
 
+(defun blood-ts-mode-tests--string-state (source chunk)
+  "Return whether each position of SOURCE is inside a string, as a list.
+Propertize CHUNK characters at a time, or all at once if CHUNK is nil."
+  (with-temp-buffer
+    (insert source)
+    (set-syntax-table blood-ts-mode-syntax-table)
+    (setq-local syntax-propertize-function #'blood-ts-mode--syntax-propertize)
+    (let ((syntax-propertize-chunk-size (or chunk (point-max)))
+          (pos (point-min))
+          (state nil))
+      (when chunk
+        (while (< (setq pos (+ pos chunk)) (point-max))
+          (syntax-propertize pos)))
+      (syntax-propertize (point-max))
+      (setq pos (point-min))
+      (while (<= pos (point-max))
+        (push (and (nth 3 (syntax-ppss pos)) t) state)
+        (setq pos (1+ pos)))
+      (nreverse state))))
+
+(ert-deftest blood-ts-mode-syntax-propertize-literals-test ()
+  "Each literal is one string, however the buffer is split into chunks."
+  (dolist (literal '("\"r\""
+                     "\"press r\""
+                     "\"http://x\""
+                     "\"it's $$${n} \\\" q\""
+                     "\"a ${h(\"b\")} c\""
+                     "\"a ${h(\"r\", '}', '\"', r#\"}\"\"#)} c\""
+                     "\"a ${xs.map { x => \"${x}\" }} c\""
+                     "\"one\n// two\nthree\""
+                     "r\"\\\""
+                     "r\"\""
+                     "r#\"\"\"#"
+                     "r#\"\"\"foo\"#"
+                     "r##\"\"\"hello\"\"\" + \"# more\"##"
+                     "r#\"one\n\"two\"\nthree\"#"
+                     "\"\"\"\none \"two\n it's \\\n\"\"\""
+                     "b\"\\\"r\""
+                     "'\"'"
+                     "'\\''"))
+    ;; The surrounding strings catch state that leaks out of LITERAL.
+    (let* ((before "fn f() { g(\"http://x\", ")
+           (after ", \"z\") } // it's \"r\"\nfn g() {}\n")
+           (source (concat before literal after))
+           (whole (blood-ts-mode-tests--string-state source nil))
+           (start (+ (length before) (string-match "[\"']" literal)))
+           ;; The hashes that close a raw string are outside its quotes.
+           (end (+ (length before)
+                   (length (string-trim-right literal "#+"))))
+           (next (+ (length before) (length literal))))
+      (ert-info ((format "literal: %s" literal))
+        (should-not (nth start whole))
+        (dotimes (i (- end start 1))
+          (should (nth (+ start 1 i) whole)))
+        (should-not (nth end whole))
+        (should-not (nth (+ next 2) whole))
+        (should (nth (+ next 3) whole))
+        (should-not (car (last whole)))
+        (dolist (chunk '(1 7 20))
+          (should (equal (blood-ts-mode-tests--string-state source chunk)
+                         whole)))))))
+
+(ert-deftest blood-ts-mode-syntax-propertize-long-string-test ()
+  "Strings longer than a propertize chunk do not leak, even when edited."
+  (dolist (quotes '(("r#\"" . "\"#") ("\"\"\"" . "\"\"\"") ("\"" . "\"")))
+    (with-temp-buffer
+      (insert "fn f() -> str {\n" (car quotes) "\n")
+      (dotimes (_ 200)
+        (insert "some text line\n"))
+      (insert (cdr quotes) "\n}\nfn g() { \"a\" }\n")
+      (set-syntax-table blood-ts-mode-syntax-table)
+      (setq-local syntax-propertize-function #'blood-ts-mode--syntax-propertize)
+      (dolist (edit '(nil t))
+        (when edit
+          (goto-char 700)
+          (insert "x"))
+        (dolist (pos '(300 700 1400))
+          (should (nth 3 (syntax-ppss pos))))
+        (goto-char (point-min))
+        (search-forward "fn g")
+        (should-not (nth 3 (syntax-ppss (point))))
+        (search-forward "\"a")
+        (should (nth 3 (syntax-ppss (point))))))))
+
 (ert-deftest blood-ts-mode-compilation-regexp-test ()
   (dolist (sample '("  --> main.blood:15:23\n"
                     "   ╭╴main.blood:15:23 ╶────── type_mismatch\n"

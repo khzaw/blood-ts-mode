@@ -162,62 +162,95 @@
     table)
   "Syntax table for `blood-ts-mode'.")
 
-(defun blood-ts-mode--propertize-raw-string (end)
-  "Apply syntax properties to a Blood raw string (`r#\"...\"#') up to END."
-  (let* ((hashes (- (match-end 1) (match-beginning 1)))
-         (open-quote (match-beginning 2))
-         (close-re (concat "\"" (make-string hashes ?#))))
-    (put-text-property open-quote (1+ open-quote)
-                       'syntax-table (string-to-syntax "|"))
-    (if (re-search-forward close-re end t)
-        (let ((close-quote (match-beginning 0)))
-          (when (< (1+ open-quote) close-quote)
-            (save-excursion
-              (goto-char (1+ open-quote))
-              (while (re-search-forward "[\"\\\\]" close-quote t)
-                (put-text-property (match-beginning 0) (match-end 0)
-                                   'syntax-table (string-to-syntax ".")))))
-          (put-text-property close-quote (1+ close-quote)
-                             'syntax-table (string-to-syntax "|")))
-      (save-excursion
-        (goto-char (1+ open-quote))
-        (while (re-search-forward "[\"\\\\]" end t)
-          (put-text-property (match-beginning 0) (match-end 0)
-                             'syntax-table (string-to-syntax "."))))
-      (goto-char end))))
+(defconst blood-ts-mode--token-regexp
+  (rx (or "//"
+          (seq symbol-start "r" (group (* "#")) "\"")
+          (group "\"\"\"")
+          (group "\"")
+          (seq "'" (+ (or (not (any "'\\\n")) (seq "\\" nonl))) "'")))
+  "Regexp matching a comment opener, string opener, or character literal.
+Group 1 is the hashes of a raw string, group 2 the opener of a block
+string, and group 3 the opener of an ordinary string.")
 
-(defun blood-ts-mode--propertize-block-string (end)
-  "Apply syntax properties to a Blood triple-quoted block string up to END."
-  (let ((open-start (match-beginning 0))
-        (open-end (match-end 0)))
-    (put-text-property open-start (1+ open-start)
-                       'syntax-table (string-to-syntax "|"))
-    (put-text-property (1+ open-start) open-end
-                       'syntax-table (string-to-syntax "."))
-    (if (search-forward "\"\"\"" end t)
-        (let ((close-start (match-beginning 0))
-              (close-end (match-end 0)))
-          (when (< open-end close-start)
-            (save-excursion
-              (goto-char open-end)
-              (while (search-forward "\"" close-start t)
-                (put-text-property (match-beginning 0) (match-end 0)
-                                   'syntax-table (string-to-syntax ".")))))
-          (put-text-property close-start (1- close-end)
-                             'syntax-table (string-to-syntax "."))
-          (put-text-property (1- close-end) close-end
-                             'syntax-table (string-to-syntax "|")))
-      (goto-char end))))
+(defun blood-ts-mode--put-syntax (start end syntax)
+  "Give the text from START to END the syntax described by string SYNTAX."
+  (put-text-property start end 'syntax-table (string-to-syntax syntax)))
+
+(defun blood-ts-mode--neutralize (start end)
+  "Make quotes and backslashes from START to END plain punctuation."
+  (save-excursion
+    (goto-char start)
+    (while (re-search-forward "[\"'\\\\]" end t)
+      (blood-ts-mode--put-syntax (1- (point)) (point) "."))))
+
+(defun blood-ts-mode--propertize-verbatim (open close end)
+  "Propertize a string whose first quote is at OPEN and that ends with CLOSE.
+Point is after the opener.  Stop at END if the string goes on past it."
+  (let* ((closed (search-forward close end t))
+         (after (if closed (match-end 0) end))
+         ;; The closing fence is the last quote of a block string's closer,
+         ;; and the only quote of a raw string's.
+         (fence (and closed
+                     (if (equal close "\"\"\"")
+                         (1- (match-end 0))
+                       (match-beginning 0)))))
+    (blood-ts-mode--put-syntax open (1+ open) "|")
+    (blood-ts-mode--neutralize (1+ open) (or fence end))
+    (when fence
+      (blood-ts-mode--put-syntax fence (1+ fence) "|"))
+    (goto-char after)))
+
+(defun blood-ts-mode--skip-string (end)
+  "Move over the rest of an ordinary string, or to END if it is unclosed.
+Quotes nested in `${...}' are made punctuation so that the whole literal
+is a single string to `syntax-ppss'."
+  (let ((open t))
+    (while (and open
+                (re-search-forward "[\"\\\\]\\|\\$\\$\\|\\${" end 'move))
+      (pcase (char-before)
+        (?\" (setq open nil))
+        (?\\ (goto-char (min end (1+ (point)))))
+        (?\{ (let ((start (point)))
+               (blood-ts-mode--skip-interpolation end)
+               (blood-ts-mode--neutralize start (point))))))))
+
+(defun blood-ts-mode--skip-interpolation (end)
+  "Move past the brace closing a `${' interpolation, or to END."
+  (let ((depth 1))
+    (while (and (> depth 0)
+                (re-search-forward
+                 (concat "[{}]\\|" blood-ts-mode--token-regexp) end 'move))
+      (pcase (char-after (match-beginning 0))
+        (?\{ (setq depth (1+ depth)))
+        (?\} (setq depth (1- depth)))
+        (_ (blood-ts-mode--skip-token end))))))
+
+(defun blood-ts-mode--skip-token (end)
+  "Move over the token that `blood-ts-mode--token-regexp' just matched.
+Propertize it if it is a string.  Do not move past END."
+  (cond
+   ((match-beginning 1)
+    (blood-ts-mode--propertize-verbatim
+     (1- (match-end 0)) (concat "\"" (match-string 1)) end))
+   ((match-beginning 2)
+    (blood-ts-mode--propertize-verbatim (match-beginning 2) "\"\"\"" end))
+   ((match-beginning 3)
+    (blood-ts-mode--skip-string end))
+   ((eq (char-after (match-beginning 0)) ?/)
+    (goto-char (min end (line-end-position))))))
 
 (defun blood-ts-mode--syntax-propertize (start end)
-  "Apply syntax properties for Blood raw and block strings between START and END."
+  "Apply syntax properties to Blood strings between START and END."
   (goto-char start)
-  (funcall
-   (syntax-propertize-rules
-    ("//[^\n]*" (0 (ignore)))
-    ("\"\"\"" (0 (ignore (blood-ts-mode--propertize-block-string end))))
-    ("\\_<r\\(#*\\)\\(\"\\)" (0 (ignore (blood-ts-mode--propertize-raw-string end)))))
-   start end))
+  ;; When START is inside a string, scan that string again from its opener.
+  (let ((state (syntax-ppss start)))
+    (when (nth 3 state)
+      (goto-char (nth 8 state))
+      (skip-chars-backward "#")
+      (when (eq (char-before) ?r)
+        (backward-char))))
+  (while (re-search-forward blood-ts-mode--token-regexp end t)
+    (blood-ts-mode--skip-token end)))
 
 ;;;; Tree-sitter font-lock
 
