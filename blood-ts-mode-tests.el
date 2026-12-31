@@ -136,6 +136,76 @@
       (indent-region (point-min) (point-max))
       (should (equal (buffer-string) expected)))))
 
+(ert-deftest blood-ts-mode-attribute-indent-test ()
+  "Declarations align with the attributes that precede them."
+  (blood-ts-mode-tests--require-grammar)
+  (dolist (decl '("pub struct Pt {\n    x: u64,\n}\n"
+                  "pub enum Event {\n    Tick,\n}\n"
+                  "pub fn f() -> u64 {\n    0\n}\n"
+                  "pub const MAX: u64 = 3\n"
+                  "pub trait T {\n    fn f() -> u64\n}\n"
+                  "impl Show for Pt {\n    fn f() -> u64 {\n        0\n    }\n}\n"
+                  "pub service S {\n    fn f() -> u64\n}\n"
+                  "pub layer L: S {\n    fn f() -> u64 = 0\n}\n"))
+    (dolist (attrs '("@derive(Eq)\n"
+                     "@#deadbeef\n"
+                     "@repr(C, nopad) @derive(Eq)\n"
+                     "@derive(\n    Eq,\n    Ord,\n)\n"
+                     "@derive(Eq)\n// Comment.\n@foo\n/// Doc.\n"))
+      (blood-ts-mode-tests--should-indent (concat attrs decl))))
+  (blood-ts-mode-tests--should-indent
+   (concat "@derive(Eq)\n"
+           "pub struct Pt {\n"
+           "    @foo\n"
+           "    x: u64,\n"
+           "    @foo\n"
+           "    // Comment.\n"
+           "    pub y: u64,\n"
+           "}\n"
+           "\n"
+           "pub enum Event {\n"
+           "    @foo\n"
+           "    Tick,\n"
+           "    @foo\n"
+           "    Note {\n"
+           "        tag: str,\n"
+           "    },\n"
+           "}\n")))
+
+(ert-deftest blood-ts-mode-attribute-newline-indent-test ()
+  "A new line after an attribute is not indented."
+  (blood-ts-mode-tests--require-grammar)
+  (with-temp-buffer
+    (insert "@derive(Eq)\npub struct Pt {\n    x: u64,\n}\n")
+    (blood-ts-mode)
+    (goto-char (point-min))
+    (end-of-line)
+    (newline-and-indent)
+    (should (= (current-column) 0))))
+
+(ert-deftest blood-ts-mode-own-line-brace-indent-test ()
+  "An opening brace on its own line aligns with its construct."
+  (blood-ts-mode-tests--require-grammar)
+  (blood-ts-mode-tests--should-indent
+   (concat "@derive(Eq)\n"
+           "pub struct Pt\n"
+           "{\n"
+           "    x: u64,\n"
+           "}\n"
+           "\n"
+           "impl Show for Pt {\n"
+           "    pub fn show(\n"
+           "        p: Pt,\n"
+           "    ) -> str\n"
+           "        needs { std.sys.Fs }\n"
+           "    {\n"
+           "        if a\n"
+           "        {\n"
+           "            \"ok\"\n"
+           "        }\n"
+           "    }\n"
+           "}\n")))
+
 (ert-deftest blood-ts-mode-manifest-test ()
   (blood-ts-mode-tests--require-grammar)
   (let ((expected (concat "Package {\n"

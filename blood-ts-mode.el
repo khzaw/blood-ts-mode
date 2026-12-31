@@ -75,6 +75,8 @@
 (declare-function treesit-node-field-name-for-child "treesit.c")
 (declare-function treesit-node-on "treesit")
 (declare-function treesit-node-parent "treesit.c")
+(declare-function treesit-node-prev-sibling "treesit.c")
+(declare-function treesit-node-first-child-for-pos "treesit.c")
 (declare-function treesit-parent-until "treesit")
 (declare-function treesit-fontify-with-override "treesit")
 
@@ -398,12 +400,39 @@ Code inside a `${...}' interpolation does not count as string text."
     (and node
          (not (equal (treesit-node-type node) "interpolation_expression")))))
 
+(defun blood-ts-mode--after-attribute-p (node parent bol)
+  "Return non-nil if only attributes precede NODE within PARENT.
+NODE is nil on an empty line, in which case BOL locates the line.
+Attributes and pins are children of the declaration they annotate, so
+the rest of its header would otherwise be indented like its body."
+  (when parent
+    (let ((prev (treesit-node-prev-sibling
+                 (or node (treesit-node-first-child-for-pos parent bol))))
+          (seen nil))
+      (while (and prev
+                  (pcase (treesit-node-type prev)
+                    ((or "attribute" "pin") (setq seen t))
+                    ((or "line_comment" "doc_comment") t)))
+        (setq prev (treesit-node-prev-sibling prev)))
+      (and seen (null prev)))))
+
 (defvar blood-ts-mode--indent-rules
   `((blood
      ((parent-is "\\`source_file\\'") column-0 0)
      ;; Never re-indent inside multiline strings.
      (blood-ts-mode--inside-string-p no-indent 0)
      ((node-is ,(rx bos (or "string_content" "block_string" "raw_string") eos)) no-indent 0)
+     ;; A declaration aligns with the attributes above it.
+     (blood-ts-mode--after-attribute-p parent 0)
+     ;; An opening brace on its own line aligns with the construct it opens.
+     ((node-is "\\`{\\'") parent-bol 0)
+     ((and (node-is "\\`block\\'")
+           (parent-is ,(rx bos
+                           (or "fn_item" "test_item" "if_expr" "while_expr"
+                               "for_expr" "loop_expr" "try_expr" "provide_expr"
+                               "scope_expr" "fork_expr" "with_timeout_expr")
+                           eos)))
+      parent-bol 0)
      ;; Closing brackets align with the line that opened their parent.
      ((node-is "\\`}\\'") parent-bol 0)
      ((node-is "\\`)\\'") parent-bol 0)
