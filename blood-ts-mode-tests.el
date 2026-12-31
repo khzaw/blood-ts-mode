@@ -8,6 +8,7 @@
 
 ;;; Code:
 
+(require 'cl-lib)
 (require 'ert)
 (require 'treesit)
 (require 'blood-ts-mode)
@@ -428,6 +429,33 @@ Propertize CHUNK characters at a time, or all at once if CHUNK is nil."
                               (match-string 2 sample)
                               (match-string 3 sample)))))
       (should (equal matched '("main.blood" "15" "23"))))))
+
+(defmacro blood-ts-mode-tests--with-commands (var &rest body)
+  "Run BODY with `compile' recording (DIRECTORY . COMMAND) pairs in VAR."
+  (declare (indent 1))
+  `(let ((,var nil))
+     (cl-letf (((symbol-function 'compile)
+                (lambda (command &rest _)
+                  (push (cons default-directory command) ,var))))
+       ,@body)))
+
+(ert-deftest blood-ts-mode-test-at-point-test ()
+  "The enclosing test or function is passed as a literal target."
+  (blood-ts-mode-tests--require-grammar)
+  (dolist (case '(("fn P.make(x: u64) -> u64 { HERE }" . "P.make")
+                  ("test \"plain\" { assert HERE }" . "plain")
+                  ("test \"-dash\" { assert HERE }" . "-dash")
+                  ("test \"say \\\"hi\\\" \\\\n $$5 \\u{e9}\" { assert HERE }"
+                   . "say \"hi\" \\n $5 \u00e9")))
+    (with-temp-buffer
+      (insert (car case) "\n")
+      (blood-ts-mode)
+      (goto-char (point-min))
+      (search-forward "HERE")
+      (blood-ts-mode-tests--with-commands commands
+        (blood-ts-mode-test-at-point)
+        (should (equal (split-string-shell-command (cdar commands))
+                       (list "blood" "test" "--" (cdr case))))))))
 
 (provide 'blood-ts-mode-tests)
 ;;; blood-ts-mode-tests.el ends here

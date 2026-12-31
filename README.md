@@ -78,7 +78,7 @@ M-x blood-ts-mode-install-grammar
 | `C-c C-c` | `blood-ts-mode-check` | Run `blood check` |
 | `C-c C-t` | `blood-ts-mode-test` | Run `blood test` (`C-u` for extra args) |
 | `C-c C-f` | `blood-ts-mode-test-file` | Run `blood test` on the current file |
-| `C-c C-p` | `blood-ts-mode-test-at-point` | Run `blood test -k` for the enclosing test/function |
+| `C-c C-p` | `blood-ts-mode-test-at-point` | Run the enclosing test, or the tests that reach the enclosing function |
 | `C-c C-l` | `blood-ts-mode-lint` | Run `blood lint` |
 | `C-c C-b` | `blood-ts-mode-build` | Run `blood build` |
 | `C-c C-r` | `blood-ts-mode-run` | Run `blood run` |

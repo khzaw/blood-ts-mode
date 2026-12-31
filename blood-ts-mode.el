@@ -689,23 +689,49 @@ With a prefix argument, prompt for EXTRA-ARGS."
          (rel (file-relative-name buffer-file-name root)))
     (blood-ts-mode--compile (list "test" rel))))
 
+(defun blood-ts-mode--unescape-1 (escape)
+  "Return the text that ESCAPE, one Blood escape sequence or `$$', stands for."
+  (save-match-data
+    (if (string-match "\\`\\\\[xu]{?\\+?\\([[:xdigit:]]+\\)" escape)
+        (string (string-to-number (match-string 1 escape) 16))
+      (pcase (aref escape 1)
+        (?n "\n")
+        (?t "\t")
+        (?r "\r")
+        (?0 "\0")
+        (char (string char))))))
+
+(defun blood-ts-mode--unescape (text)
+  "Return TEXT, the source of a Blood string, with its escapes decoded."
+  (replace-regexp-in-string
+   (rx (or "$$"
+           (seq "\\" (or (seq "x" (= 2 xdigit))
+                         (seq "u{" (? "+") (+ xdigit) "}")
+                         anychar))))
+   #'blood-ts-mode--unescape-1 text t t))
+
 (defun blood-ts-mode--enclosing-test-name ()
-  "Return the name of the enclosing Blood `test'/`prop' or `fn' at point."
+  "Return the name of the enclosing Blood `test'/`prop' or `fn' at point.
+Escapes in a test name are decoded, as `blood test' expects."
   (when-let* ((node (treesit-node-at (point)))
               (item (treesit-parent-until
                      node
                      (lambda (n)
                        (member (treesit-node-type n) '("test_item" "fn_item")))
-                     t)))
-    (blood-ts-mode--defun-name item)))
+                     t))
+              (name (blood-ts-mode--defun-name item)))
+    (if (equal (treesit-node-type item) "test_item")
+        (blood-ts-mode--unescape name)
+      name)))
 
 (defun blood-ts-mode-test-at-point ()
-  "Run `blood test' filtered to the test or function at point."
+  "Run the test at point, or the tests that reach the function at point."
   (interactive)
   (let ((name (blood-ts-mode--enclosing-test-name)))
     (unless name
       (user-error "No enclosing Blood test or function found at point"))
-    (blood-ts-mode--compile (list "test" "-k" name))))
+    ;; `-k' only matches test names; a target can also be a function.
+    (blood-ts-mode--compile (list "test" "--" name))))
 
 (defun blood-ts-mode-lint ()
   "Run `blood lint' in the current Blood project."
