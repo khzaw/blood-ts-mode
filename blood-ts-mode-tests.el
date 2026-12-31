@@ -24,6 +24,22 @@
     (should (search-forward substr nil t))
     (get-text-property (match-beginning 0) 'face)))
 
+(defun blood-ts-mode-tests--reindent (source)
+  "Return SOURCE after re-indenting all of it in `blood-ts-mode'."
+  (with-temp-buffer
+    (insert source)
+    (blood-ts-mode)
+    (let ((inhibit-message t))
+      (indent-region (point-min) (point-max)))
+    (buffer-substring-no-properties (point-min) (point-max))))
+
+(defun blood-ts-mode-tests--should-indent (expected)
+  "Check that EXPECTED is stable and is recovered from flush-left input."
+  (should (equal (blood-ts-mode-tests--reindent expected) expected))
+  (should (equal (blood-ts-mode-tests--reindent
+                  (replace-regexp-in-string "^ +" "" expected))
+                 expected)))
+
 (ert-deftest blood-ts-mode-font-lock-test ()
   (blood-ts-mode-tests--require-grammar)
   (let ((treesit-font-lock-level 4))
@@ -149,6 +165,13 @@
       (blood-ts-mode)
       (indent-region (point-min) (point-max))
       (should (equal (buffer-string) src)))))
+
+(ert-deftest blood-ts-mode-plain-string-indent-preserved-test ()
+  "Re-indenting must not change the contents of a multi-line string."
+  (blood-ts-mode-tests--require-grammar)
+  (dolist (src '("pub fn multi() -> str {\n    \"line1\n  line2\n\nline3\"\n}\n"
+                 "pub fn multi(n: str) -> str {\n    \"a\n$n b\n  ${n} c\n \\t d\n\"\n}\n"))
+    (should (equal (blood-ts-mode-tests--reindent src) src))))
 
 (ert-deftest blood-ts-mode-imenu-and-defun-name-test ()
   (blood-ts-mode-tests--require-grammar)

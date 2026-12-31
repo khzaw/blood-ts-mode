@@ -73,6 +73,8 @@
 (declare-function treesit-node-child-count "treesit.c")
 (declare-function treesit-node-child-by-field-name "treesit.c")
 (declare-function treesit-node-field-name-for-child "treesit.c")
+(declare-function treesit-node-on "treesit")
+(declare-function treesit-node-parent "treesit.c")
 (declare-function treesit-parent-until "treesit")
 (declare-function treesit-fontify-with-override "treesit")
 
@@ -383,11 +385,24 @@ Respects OVERRIDE, START, and END."
 
 ;;;; Tree-sitter indentation
 
+(defun blood-ts-mode--inside-string-p (_node _parent bol)
+  "Return non-nil if BOL is inside the text of a string literal.
+Code inside a `${...}' interpolation does not count as string text."
+  (let ((node (treesit-node-on bol bol)))
+    (while (and node
+                (not (and (member (treesit-node-type node)
+                                  '("string" "raw_string" "block_string"
+                                    "interpolation_expression"))
+                          (< (treesit-node-start node) bol (treesit-node-end node)))))
+      (setq node (treesit-node-parent node)))
+    (and node
+         (not (equal (treesit-node-type node) "interpolation_expression")))))
+
 (defvar blood-ts-mode--indent-rules
   `((blood
      ((parent-is "\\`source_file\\'") column-0 0)
      ;; Never re-indent inside multiline strings.
-     ((parent-is ,(rx bos (or "string" "raw_string" "block_string") eos)) no-indent 0)
+     (blood-ts-mode--inside-string-p no-indent 0)
      ((node-is ,(rx bos (or "string_content" "block_string" "raw_string") eos)) no-indent 0)
      ;; Closing brackets align with the line that opened their parent.
      ((node-is "\\`}\\'") parent-bol 0)
