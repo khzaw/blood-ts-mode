@@ -416,6 +416,28 @@ the rest of its header would otherwise be indented like its body."
         (setq prev (treesit-node-prev-sibling prev)))
       (and seen (null prev)))))
 
+(defconst blood-ts-mode--block-owner-regexp
+  (rx bos
+      (or "fn_item" "test_item" "if_expr" "while_expr" "for_expr" "loop_expr"
+          "try_expr" "provide_expr" "scope_expr" "fork_expr" "with_timeout_expr")
+      eos)
+  "Regexp matching node types whose body is a `block' child.")
+
+(defun blood-ts-mode--block-anchor (_node parent _bol)
+  "Return the indentation of the line on which the owner of block PARENT starts.
+The header of a construct can span lines, as in a multi-line `if'
+condition, so the line holding the opening brace is not a safe anchor."
+  (let ((owner (treesit-node-parent parent)))
+    (save-excursion
+      (goto-char (treesit-node-start
+                  (if (and owner
+                           (string-match-p blood-ts-mode--block-owner-regexp
+                                           (treesit-node-type owner)))
+                      owner
+                    parent)))
+      (back-to-indentation)
+      (point))))
+
 (defvar blood-ts-mode--indent-rules
   `((blood
      ((parent-is "\\`source_file\\'") column-0 0)
@@ -427,16 +449,22 @@ the rest of its header would otherwise be indented like its body."
      ;; An opening brace on its own line aligns with the construct it opens.
      ((node-is "\\`{\\'") parent-bol 0)
      ((and (node-is "\\`block\\'")
-           (parent-is ,(rx bos
-                           (or "fn_item" "test_item" "if_expr" "while_expr"
-                               "for_expr" "loop_expr" "try_expr" "provide_expr"
-                               "scope_expr" "fork_expr" "with_timeout_expr")
-                           eos)))
+           (parent-is ,blood-ts-mode--block-owner-regexp))
       parent-bol 0)
+     ;; Blocks are indented relative to the construct they belong to.
+     ((and (parent-is "\\`block\\'") (node-is "\\`}\\'"))
+      blood-ts-mode--block-anchor 0)
+     ((parent-is "\\`block\\'")
+      blood-ts-mode--block-anchor blood-ts-mode-indent-offset)
      ;; Closing brackets align with the line that opened their parent.
      ((node-is "\\`}\\'") parent-bol 0)
      ((node-is "\\`)\\'") parent-bol 0)
      ((node-is "\\`]\\'") parent-bol 0)
+     ((and (node-is "\\`>\\'")
+           (parent-is ,(rx bos (or "type_parameters" "type_arguments") eos)))
+      parent-bol 0)
+     ;; Map entries align with the first one, where their parent starts.
+     ((parent-is "\\`map_literal\\'") parent 0)
      ;; `else' and `catch' align with the opening `if'/`for'/`let'/`try'.
      ((node-is "\\`else\\'") parent-bol 0)
      ((node-is "\\`catch\\'") parent-bol 0)
@@ -450,8 +478,7 @@ the rest of its header would otherwise be indented like its body."
       parent-bol blood-ts-mode-indent-offset)
      ;; Standard brace, bracket, and parenthesis containers.
      ((parent-is ,(rx bos
-                      (or "block"
-                          "struct_item"
+                      (or "struct_item"
                           "enum_item"
                           "trait_item"
                           "impl_item"
@@ -472,6 +499,7 @@ the rest of its header would otherwise be indented like its body."
                           "generic_call_expr"
                           "all_expr"
                           "race_expr"
+                          "loop_expr"
                           "provide_expr"
                           "attribute"
                           "variant")

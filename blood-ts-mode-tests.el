@@ -206,6 +206,60 @@
            "    }\n"
            "}\n")))
 
+(ert-deftest blood-ts-mode-multiline-header-indent-test ()
+  "A body is indented from the start of its construct, not from its brace."
+  (blood-ts-mode-tests--require-grammar)
+  (blood-ts-mode-tests--should-indent
+   (concat "fn f()\n"
+           "    needs { std.sys.Fs } {\n"
+           "    if a\n"
+           "        && b {\n"
+           "        c()\n"
+           "    } else if d\n"
+           "        || e {\n"
+           "        g()\n"
+           "    } else {\n"
+           "        h()\n"
+           "    }\n"
+           "    while a\n"
+           "        && b {\n"
+           "        c()\n"
+           "    }\n"
+           "    xs.each { x =>\n"
+           "        y(x)\n"
+           "    }\n"
+           "}\n")))
+
+(ert-deftest blood-ts-mode-multiline-list-indent-test ()
+  "Type parameters, loop state and map entries are indented."
+  (blood-ts-mode-tests--require-grammar)
+  (blood-ts-mode-tests--should-indent
+   (concat "pub struct Foo<\n"
+           "    A,\n"
+           "    B,\n"
+           "> {\n"
+           "    a: A,\n"
+           "}\n"
+           "\n"
+           "fn f() {\n"
+           "    let e = Map.new<\n"
+           "        str,\n"
+           "        u64,\n"
+           "    >()\n"
+           "    let m = [\n"
+           "        \"a\": 1,\n"
+           "        // Comment.\n"
+           "        \"b\": 2,\n"
+           "        \"c\": 3,\n"
+           "    ]\n"
+           "    loop (\n"
+           "        i: u64 = 0,\n"
+           "        acc: u64 = 0,\n"
+           "    ) {\n"
+           "        break\n"
+           "    }\n"
+           "}\n")))
+
 (ert-deftest blood-ts-mode-manifest-test ()
   (blood-ts-mode-tests--require-grammar)
   (let ((expected (concat "Package {\n"
