@@ -11,6 +11,7 @@
 (require 'cl-lib)
 (require 'compile)
 (require 'ert)
+(require 'project)
 (require 'treesit)
 (require 'blood-ts-mode)
 
@@ -472,6 +473,38 @@ error: 1 definition(s) refused\n"
           (error "t_tests.blood" 3 1))))
     (should (equal (blood-ts-mode-tests--compilation-messages (car case))
                    (cdr case)))))
+
+(defmacro blood-ts-mode-tests--with-files (files &rest body)
+  "Run BODY in a new temporary directory that holds FILES.
+A name that ends in a slash is created as a directory."
+  (declare (indent 1))
+  `(let* ((temporary-file-directory (file-truename temporary-file-directory))
+          (default-directory
+           (file-name-as-directory (make-temp-file "blood-ts-mode" t))))
+     (unwind-protect
+         (progn
+           (dolist (file ,files)
+             (make-directory (or (file-name-directory file) ".") t)
+             (unless (directory-name-p file)
+               (write-region "" nil file nil 'quiet)))
+           ,@body)
+       (delete-directory default-directory t))))
+
+(ert-deftest blood-ts-mode-project-root-test ()
+  "`project.el' and the CLI commands agree on the project root."
+  (dolist (extra '(nil (".git/")))
+    (blood-ts-mode-tests--with-files
+        (append extra '("ws/workspace.blood" "ws/pkg/a/package.blood"
+                        "ws/pkg/a/src/x.blood" "solo/package.blood"
+                        "solo/src/x.blood" "other/x.txt"))
+      (dolist (case '(("ws/pkg/a/src/" . "ws/")
+                      ("ws/pkg/" . "ws/")
+                      ("solo/src/" . "solo/")))
+        (let ((dir (expand-file-name (car case)))
+              (root (expand-file-name (cdr case))))
+          (should (file-equal-p (blood-ts-mode-project-root dir) root))
+          (should (file-equal-p (project-root (project-current nil dir)) root))))
+      (should-not (blood-ts-mode-project-find (expand-file-name "other/"))))))
 
 (defmacro blood-ts-mode-tests--with-commands (var &rest body)
   "Run BODY with `compile' recording (DIRECTORY . COMMAND) pairs in VAR."

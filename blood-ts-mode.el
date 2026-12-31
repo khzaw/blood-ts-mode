@@ -80,6 +80,8 @@
 (declare-function treesit-parent-until "treesit")
 (declare-function treesit-fontify-with-override "treesit")
 
+(declare-function project-try-vc "project")
+
 (defvar eglot-server-programs)
 (defvar project-vc-extra-root-markers)
 
@@ -625,15 +627,29 @@ This preserves dotted Blood item names such as `Point.new'."
 
 ;;;; Project root & Compilation integration
 
+(defun blood-ts-mode--manifest-root (dir)
+  "Return the Blood workspace, or else the package, that contains DIR.
+Return nil if DIR is in neither."
+  (or (locate-dominating-file dir "workspace.blood")
+      (locate-dominating-file dir "package.blood")))
+
 (defun blood-ts-mode-project-root (&optional dir)
   "Find the enclosing Blood project root starting from DIR.
 Checks `workspace.blood' before `package.blood', then `.git',
 matching `blood lsp' root resolution."
   (let ((base (or dir default-directory)))
-    (or (locate-dominating-file base "workspace.blood")
-        (locate-dominating-file base "package.blood")
+    (or (blood-ts-mode--manifest-root base)
         (locate-dominating-file base ".git")
         base)))
+
+(defun blood-ts-mode-project-find (dir)
+  "Return the `project.el' project for the Blood workspace or package of DIR.
+Listing both manifests in `project-vc-extra-root-markers' instead would
+make each package of a workspace its own project, with its own language
+server, because `project.el' stops at the nearest marker."
+  (when-let* ((root (blood-ts-mode--manifest-root dir)))
+    (let ((project-vc-extra-root-markers '("workspace.blood" "package.blood")))
+      (project-try-vc (expand-file-name root)))))
 
 (defvar blood-ts-mode--compilation-error-regexp-alist
   '(;; "[check] rejected ... at FILE:LINE:COL (expr 0)", "blood trap: ... at
@@ -658,9 +674,7 @@ matching `blood lsp' root resolution."
     (add-to-list 'compilation-error-regexp-alist (car entry))))
 
 (with-eval-after-load 'project
-  (when (boundp 'project-vc-extra-root-markers)
-    (add-to-list 'project-vc-extra-root-markers "workspace.blood")
-    (add-to-list 'project-vc-extra-root-markers "package.blood")))
+  (add-hook 'project-find-functions #'blood-ts-mode-project-find))
 
 ;;;; Interactive Blood CLI commands
 
