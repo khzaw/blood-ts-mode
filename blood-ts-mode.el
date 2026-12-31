@@ -471,7 +471,7 @@ the rest of its header would otherwise be indented like its body."
   "Regexp matching node types whose body is a `block' child.")
 
 (defun blood-ts-mode--block-anchor (_node parent _bol)
-  "Return the indentation of the line on which the owner of block PARENT starts.
+  "Return the indentation of the first line of the owner of block PARENT.
 The header of a construct can span lines, as in a multi-line `if'
 condition, so the line holding the opening brace is not a safe anchor."
   (let ((owner (treesit-node-parent parent)))
@@ -640,7 +640,7 @@ This preserves dotted Blood item names such as `Point.new'."
 ;;;; Project root & Compilation integration
 
 (defun blood-ts-mode--manifest-root (dir)
-  "Return the Blood workspace, or else the package, that contains DIR.
+  "Return the Blood workspace, or else the package, enclosing DIR.
 Return nil if DIR is in neither."
   (or (locate-dominating-file dir "workspace.blood")
       (locate-dominating-file dir "package.blood")))
@@ -756,7 +756,7 @@ Escapes in a test name are decoded, as `blood test' expects."
       name)))
 
 (defun blood-ts-mode-test-at-point ()
-  "Run the test at point, or the tests that reach the function at point."
+  "Run the test at point, or each test reaching the function at point."
   (interactive)
   (let ((name (blood-ts-mode--enclosing-test-name)))
     (unless name
@@ -945,7 +945,7 @@ Requires Emacs 29.1+ with Tree-sitter (ABI 15+) and the official
 ;;;; Language Server (Eglot) integration
 
 (defun blood-ts-mode--lsp-contact (&rest _)
-  "Return the command that starts the Blood language server."
+  "Return the command line of the Blood language server."
   (or blood-ts-mode-lsp-command
       (list blood-ts-mode-executable "lsp")))
 
