@@ -533,5 +533,47 @@ A name that ends in a slash is created as a directory."
         (should (equal (split-string-shell-command (cdar commands))
                        (list "blood" "test" "--" (cdr case))))))))
 
+(ert-deftest blood-ts-mode-show-directory-test ()
+  "`blood show' runs in the project of the buffer it is called from."
+  (blood-ts-mode-tests--with-files '("a/package.blood" "a/src/x.blood"
+                                     "b/package.blood" "b/x.blood")
+    (let ((directories nil))
+      (unwind-protect
+          (cl-letf (((symbol-function 'call-process)
+                     (lambda (&rest args)
+                       (push (cons default-directory (nthcdr 4 args)) directories)
+                       0)))
+            (dolist (dir '("a/src/" "b/" "a/"))
+              (let ((default-directory (expand-file-name dir)))
+                (with-temp-buffer
+                  (blood-ts-mode-show-at-point "P.make")))))
+        (when (get-buffer "*blood-show*")
+          (kill-buffer "*blood-show*")))
+      (should (equal (nreverse directories)
+                     (mapcar (lambda (dir)
+                               (list (expand-file-name dir)
+                                     "show" "--sig" "--docs" "P.make"))
+                             '("a/" "b/" "a/")))))))
+
+(ert-deftest blood-ts-mode-path-at-point-test ()
+  "The default for `blood show' is the dotted path up to point."
+  (with-temp-buffer
+    (set-syntax-table blood-ts-mode-syntax-table)
+    (dolist (case '(("x = std.text.jo|in(a)" . "std.text.join")
+                    ("x = std.te|xt.join(a)" . "std.text")
+                    ("x = |std.text.join(a)" . "std")
+                    ("x = std.text.join|(a)" . "std.text.join")
+                    ("std.r#test.Temp|Dir" . "std.r#test.TempDir")
+                    ("f(.So|me(x))" . "Some")
+                    ("for i in a..b|b {" . "bb")
+                    ("a + | b" . nil)))
+      (erase-buffer)
+      (insert (car case))
+      (goto-char (point-min))
+      (search-forward "|")
+      (delete-char -1)
+      (ert-info ((car case))
+        (should (equal (blood-ts-mode--path-at-point) (cdr case)))))))
+
 (provide 'blood-ts-mode-tests)
 ;;; blood-ts-mode-tests.el ends here

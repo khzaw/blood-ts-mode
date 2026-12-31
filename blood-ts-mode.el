@@ -767,10 +767,48 @@ Escapes in a test name are decoded, as `blood test' expects."
   (interactive)
   (blood-ts-mode--compile '("run")))
 
+(defun blood-ts-mode--display-output (name directory &rest args)
+  "Run `blood' with ARGS in DIRECTORY and display its output in buffer NAME."
+  (let ((program blood-ts-mode-executable)
+        (directory (file-name-as-directory (expand-file-name directory)))
+        (buf (get-buffer-create name)))
+    (with-current-buffer buf
+      ;; `default-directory' is local to each buffer, so binding it in the
+      ;; calling buffer would have no effect here.
+      (setq default-directory directory)
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (apply #'call-process program nil t nil args)
+        (goto-char (point-min))
+        (special-mode)))
+    (display-buffer buf)))
+
+(defun blood-ts-mode--path-at-point ()
+  "Return the dotted path at point, up to the segment that point is on.
+In `std.text.join', this is `std.text' with point on `text'."
+  (save-excursion
+    (let* ((case-fold-search t)
+           (segment "\\(?:r#\\)?[a-z_][a-z0-9_]*")
+           (path (concat "\\_<" segment "\\(?:\\." segment "\\)*"))
+           (origin (point))
+           (eol (line-end-position))
+           (found nil))
+      (beginning-of-line)
+      (while (and (not found)
+                  (re-search-forward path eol t)
+                  (<= (match-beginning 0) origin))
+        (when (<= origin (match-end 0))
+          (let ((beg (match-beginning 0))
+                (end (match-end 0)))
+            (goto-char origin)
+            (setq found (buffer-substring-no-properties
+                         beg (if (search-forward "." end t) (1- (point)) end))))))
+      found)))
+
 (defun blood-ts-mode-show-at-point (symbol)
-  "Display `blood show --sig --docs' for SYMBOL (defaults to symbol at point)."
+  "Display `blood show --sig --docs' for SYMBOL (defaults to path at point)."
   (interactive
-   (let ((default (thing-at-point 'symbol t)))
+   (let ((default (blood-ts-mode--path-at-point)))
      (list (read-string
             (if default
                 (format "blood show (default %s): " default)
@@ -778,16 +816,8 @@ Escapes in a test name are decoded, as `blood test' expects."
             nil nil default))))
   (when (string-empty-p symbol)
     (user-error "No symbol specified"))
-  (let ((default-directory (blood-ts-mode-project-root))
-        (buf (get-buffer-create "*blood-show*")))
-    (with-current-buffer buf
-      (let ((inhibit-read-only t))
-        (erase-buffer)
-        (call-process blood-ts-mode-executable nil t nil
-                      "show" "--sig" "--docs" symbol)
-        (goto-char (point-min))
-        (special-mode)))
-    (display-buffer buf)))
+  (blood-ts-mode--display-output "*blood-show*" (blood-ts-mode-project-root)
+                                 "show" "--sig" "--docs" symbol))
 
 (defconst blood-ts-mode--guide-topics
   '("overview" "std" "language" "ownership" "effects" "bytes"
@@ -800,14 +830,10 @@ Escapes in a test name are decoded, as `blood test' expects."
   (interactive
    (list (completing-read "Blood guide topic: "
                           blood-ts-mode--guide-topics nil nil nil nil "overview")))
-  (let ((buf (get-buffer-create (format "*blood-guide: %s*" topic))))
-    (with-current-buffer buf
-      (let ((inhibit-read-only t))
-        (erase-buffer)
-        (call-process blood-ts-mode-executable nil t nil "guide" topic)
-        (goto-char (point-min))
-        (special-mode)))
-    (display-buffer buf)))
+  (blood-ts-mode--display-output (format "*blood-guide: %s*" topic)
+                                 default-directory "guide" topic))
+
+;;;; Grammar installation
 
 ;;;###autoload
 (defun blood-ts-mode-install-grammar ()
