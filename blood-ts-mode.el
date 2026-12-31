@@ -128,11 +128,21 @@
 
 ;;;; Grammar source registration
 
-(when (boundp 'treesit-language-source-alist)
-  (unless (assq 'blood treesit-language-source-alist)
-    (add-to-list 'treesit-language-source-alist
-                 (list 'blood blood-ts-mode-grammar-repository)
-                 t)))
+(defvar blood-ts-mode--grammar-source nil
+  "The `treesit-language-source-alist' entry that this package registered.")
+
+(defun blood-ts-mode--register-grammar-source ()
+  "Register `blood-ts-mode-grammar-repository' as the source of the grammar.
+Leave an entry that the user added, such as a fork or a pinned revision."
+  (let ((entry (assq 'blood treesit-language-source-alist)))
+    (when (or (null entry) (eq entry blood-ts-mode--grammar-source))
+      (setq blood-ts-mode--grammar-source
+            (list 'blood blood-ts-mode-grammar-repository))
+      (setq treesit-language-source-alist
+            (append (remq entry treesit-language-source-alist)
+                    (list blood-ts-mode--grammar-source))))))
+
+(blood-ts-mode--register-grammar-source)
 
 ;;;; Syntax table & propertization
 
@@ -837,7 +847,9 @@ In `std.text.join', this is `std.text' with point on `text'."
 
 ;;;###autoload
 (defun blood-ts-mode-install-grammar ()
-  "Install the official Blood Tree-sitter grammar (`tree-sitter-blood').
+  "Install the Blood Tree-sitter grammar (`tree-sitter-blood').
+Use the `blood' entry of `treesit-language-source-alist' if you added
+one, and `blood-ts-mode-grammar-repository' otherwise.
 Requires Emacs 29.1+ built with Tree-sitter (ABI 15+) and a C compiler."
   (interactive)
   (unless (treesit-available-p)
@@ -846,8 +858,7 @@ Requires Emacs 29.1+ built with Tree-sitter (ABI 15+) and a C compiler."
              (< (treesit-library-abi-version) 15))
     (user-error "Blood's Tree-sitter grammar requires ABI 15, but this Emacs supports up to ABI %d"
                 (treesit-library-abi-version)))
-  (setf (alist-get 'blood treesit-language-source-alist)
-        (list blood-ts-mode-grammar-repository))
+  (blood-ts-mode--register-grammar-source)
   (treesit-install-language-grammar 'blood)
   (when (and (derived-mode-p 'blood-ts-mode)
              (treesit-ready-p 'blood t))

@@ -575,5 +575,27 @@ A name that ends in a slash is created as a directory."
       (ert-info ((car case))
         (should (equal (blood-ts-mode--path-at-point) (cdr case)))))))
 
+(ert-deftest blood-ts-mode-grammar-source-test ()
+  "Installing the grammar respects a source configured by the user."
+  (cl-letf* ((used nil)
+             ((symbol-function 'treesit-library-abi-version) (lambda (&rest _) 15))
+             ((symbol-function 'treesit-install-language-grammar)
+              (lambda (lang &rest _)
+                (setq used (assq lang treesit-language-source-alist)))))
+    (let ((inhibit-message t)
+          (blood-ts-mode--grammar-source nil))
+      (let ((treesit-language-source-alist
+             '((blood "https://example.invalid/fork" "v1.2.3"))))
+        (blood-ts-mode-install-grammar)
+        (should (equal used '(blood "https://example.invalid/fork" "v1.2.3"))))
+      (let ((treesit-language-source-alist nil))
+        (blood-ts-mode-install-grammar)
+        (should (equal used (list 'blood blood-ts-mode-grammar-repository)))
+        ;; The option still works when it is set after loading the package.
+        (let ((blood-ts-mode-grammar-repository "https://example.invalid/later"))
+          (blood-ts-mode-install-grammar)
+          (should (equal used '(blood "https://example.invalid/later")))
+          (should (= (length treesit-language-source-alist) 1)))))))
+
 (provide 'blood-ts-mode-tests)
 ;;; blood-ts-mode-tests.el ends here
