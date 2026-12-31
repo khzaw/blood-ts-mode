@@ -779,8 +779,8 @@ Escapes in a test name are decoded, as `blood test' expects."
   (interactive)
   (blood-ts-mode--compile '("run")))
 
-(defun blood-ts-mode--display-output (name directory &rest args)
-  "Run `blood' with ARGS in DIRECTORY and display its output in buffer NAME."
+(defun blood-ts-mode--display-output (name directory mode &rest args)
+  "Run `blood' with ARGS in DIRECTORY and display the output in NAME using MODE."
   (let ((program blood-ts-mode-executable)
         (directory (file-name-as-directory (expand-file-name directory)))
         (buf (get-buffer-create name)))
@@ -792,7 +792,8 @@ Escapes in a test name are decoded, as `blood test' expects."
         (erase-buffer)
         (apply #'call-process program nil t nil args)
         (goto-char (point-min))
-        (special-mode)))
+        (set-buffer-modified-p nil)
+        (funcall mode)))
     (display-buffer buf)))
 
 (defun blood-ts-mode--path-at-point ()
@@ -829,7 +830,7 @@ In `std.text.join', this is `std.text' with point on `text'."
   (when (string-empty-p symbol)
     (user-error "No symbol specified"))
   (blood-ts-mode--display-output "*blood-show*" (blood-ts-mode-project-root)
-                                 "show" "--sig" "--docs" symbol))
+                                 #'special-mode "show" "--sig" "--docs" symbol))
 
 (defconst blood-ts-mode--guide-topics
   '("overview" "std" "language" "ownership" "effects" "bytes"
@@ -838,12 +839,18 @@ In `std.text.join', this is `std.text' with point on `text'."
   "Built-in `blood guide' topics.")
 
 (defun blood-ts-mode-guide (topic)
-  "Display `blood guide TOPIC' in a help buffer."
+  "Display `blood guide TOPIC' using `markdown-view-mode' when available.
+Fall back to `special-mode' without the optional `markdown-mode' package."
   (interactive
    (list (completing-read "Blood guide topic: "
                           blood-ts-mode--guide-topics nil nil nil nil "overview")))
+  (require 'markdown-mode nil t)
   (blood-ts-mode--display-output (format "*blood-guide: %s*" topic)
-                                 default-directory "guide" topic))
+                                 default-directory
+                                 (if (fboundp 'markdown-view-mode)
+                                     #'markdown-view-mode
+                                   #'special-mode)
+                                 "guide" topic))
 
 ;;;; Grammar installation
 

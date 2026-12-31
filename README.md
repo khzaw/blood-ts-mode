@@ -87,6 +87,8 @@ To use a fork or pin a revision, add your own `blood` entry to `treesit-language
 | `C-c C-d` | `blood-ts-mode-show-at-point` | Display `blood show --sig --docs` |
 | `C-c C-g` | `blood-ts-mode-guide` | Browse `blood guide` topics |
 
+Install [`markdown-mode`](https://github.com/jrblevin/markdown-mode) to read guides in `markdown-view-mode` with formatted headings and code blocks. Without it, guides open in `special-mode`. Both views are read-only.
+
 ## Customization
 
 | Variable | Default | Description |

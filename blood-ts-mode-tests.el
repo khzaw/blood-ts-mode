@@ -546,7 +546,9 @@ A name that ends in a slash is created as a directory."
             (dolist (dir '("a/src/" "b/" "a/"))
               (let ((default-directory (expand-file-name dir)))
                 (with-temp-buffer
-                  (blood-ts-mode-show-at-point "P.make")))))
+                  (blood-ts-mode-show-at-point "P.make")
+                  (with-current-buffer "*blood-show*"
+                    (should (eq major-mode 'special-mode)))))))
         (when (get-buffer "*blood-show*")
           (kill-buffer "*blood-show*")))
       (should (equal (nreverse directories)
@@ -554,6 +556,33 @@ A name that ends in a slash is created as a directory."
                                (list (expand-file-name dir)
                                      "show" "--sig" "--docs" "P.make"))
                              '("a/" "b/" "a/")))))))
+
+(ert-deftest blood-ts-mode-guide-view-test ()
+  "Guides use Markdown when available and stay read-only on refresh."
+  (require 'markdown-mode nil t)
+  (let ((name "*blood-guide: ert*"))
+    (unwind-protect
+        (cl-letf (((symbol-function 'call-process)
+                   (lambda (_program _in _out _display &rest args)
+                     (should (equal args '("guide" "ert")))
+                     (insert "# Guide\n")
+                     0)))
+          (dolist (mode '(special-mode markdown-view-mode))
+            (cl-letf (((symbol-function 'markdown-view-mode)
+                       (when (eq mode 'markdown-view-mode)
+                         (lambda ()
+                           (text-mode)
+                           (setq major-mode 'markdown-view-mode)
+                           (read-only-mode 1)))))
+              (blood-ts-mode-guide "ert")
+              (with-current-buffer name
+                (should (eq major-mode mode))
+                (should buffer-read-only)
+                (should-not (buffer-modified-p))
+                (should (bobp))
+                (should (equal (buffer-string) "# Guide\n"))))))
+      (when (get-buffer name)
+        (kill-buffer name)))))
 
 (ert-deftest blood-ts-mode-path-at-point-test ()
   "The default for `blood show' is the dotted path up to point."
