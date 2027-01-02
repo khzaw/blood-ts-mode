@@ -50,6 +50,7 @@
       (insert "/// Doc comment\n"
             "// Line comment\n"
             "namespace app.core\n"
+            "@sealed\n"
             "@derive(Copy)\n"
             "@#deadbeef\n"
             "pub linear struct Point<T> {\n"
@@ -73,6 +74,7 @@
     (should (eq (blood-ts-mode-tests--face-at "/// Doc comment") 'font-lock-doc-face))
     (should (eq (blood-ts-mode-tests--face-at "// Line comment") 'font-lock-comment-face))
     (should (eq (blood-ts-mode-tests--face-at "namespace") 'font-lock-keyword-face))
+    (should (eq (blood-ts-mode-tests--face-at "@sealed") 'font-lock-preprocessor-face))
     (should (eq (blood-ts-mode-tests--face-at "@derive") 'font-lock-preprocessor-face))
     (should (eq (blood-ts-mode-tests--face-at "@#deadbeef") 'font-lock-preprocessor-face))
     (should (eq (blood-ts-mode-tests--face-at "linear") 'font-lock-keyword-face))
@@ -197,7 +199,7 @@
            "}\n"
            "\n"
            "impl Show for Pt {\n"
-           "    pub fn show(\n"
+           "    fn show(\n"
            "        p: Pt,\n"
            "    ) -> str\n"
            "        needs { std.sys.Fs }\n"
@@ -306,7 +308,7 @@
     (insert "namespace app.core\n"
             "pub struct Point<T> { pub x: T }\n"
             "pub fn Point.new(x: u64) -> Point<u64> { Point { x } }\n"
-            "impl Show for Point<u64> { pub fn show(p: Point<u64>) -> str { \"ok\" } }\n"
+            "impl Show for Point<u64> { fn show(p: Point<u64>) -> str { \"ok\" } }\n"
             "service Clock { fn now() -> u64 }\n"
             "layer LiveClock: Clock { fn now() -> u64 = 0 }\n"
             "bundle Default = { Clock }\n"
@@ -635,6 +637,23 @@ A name that ends in a slash is created as a directory."
     (should (equal (funcall contact nil nil) '("/opt/blood" "lsp")))
     (let ((blood-ts-mode-lsp-command '("other" "--stdio")))
       (should (equal (funcall contact nil nil) '("other" "--stdio"))))))
+
+(ert-deftest blood-ts-mode-guide-topics-test ()
+  "Guide topics are read from `blood guide list --json' with a static fallback."
+  (cl-letf (((symbol-function 'call-process)
+             (lambda (_program _infile destination _display &rest args)
+               (should (equal args '("guide" "list" "--json")))
+               (when destination
+                 (insert "{\"topics\":[{\"id\":\"overview\"},{\"id\":\"http\"}]}"))
+               0)))
+    (should (equal (blood-ts-mode--list-guide-topics) '("overview" "http"))))
+  (cl-letf (((symbol-function 'call-process)
+             (lambda (&rest _) 1)))
+    (let ((topics (blood-ts-mode--list-guide-topics)))
+      (should (equal topics blood-ts-mode--guide-topics))
+      (should (member "resilience" topics))
+      (should (member "http" topics))
+      (should (member "telemetry" topics)))))
 
 (provide 'blood-ts-mode-tests)
 ;;; blood-ts-mode-tests.el ends here

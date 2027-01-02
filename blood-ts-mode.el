@@ -834,16 +834,29 @@ In `std.text.join', this is `std.text' with point on `text'."
 
 (defconst blood-ts-mode--guide-topics
   '("overview" "std" "language" "ownership" "effects" "bytes"
-    "packages" "concurrency" "testing" "ui" "perf" "ffi"
-    "style" "naming" "traps" "upgrading")
-  "Built-in `blood guide' topics.")
+    "packages" "concurrency" "resilience" "http" "telemetry"
+    "testing" "ui" "perf" "ffi" "style" "naming" "traps" "upgrading")
+  "Fallback list of `blood guide' topics.")
+
+(defun blood-ts-mode--list-guide-topics ()
+  "Return available `blood guide' topics, querying the CLI when possible."
+  (or (ignore-errors
+        (with-temp-buffer
+          (when (zerop (call-process blood-ts-mode-executable nil t nil
+                                     "guide" "list" "--json"))
+            (goto-char (point-min))
+            (let* ((data (json-parse-buffer :object-type 'alist :array-type 'list))
+                   (topics (alist-get 'topics data)))
+              (delq nil (mapcar (lambda (item) (alist-get 'id item)) topics))))))
+      blood-ts-mode--guide-topics))
 
 (defun blood-ts-mode-guide (topic)
   "Display `blood guide TOPIC' using `markdown-view-mode' when available.
 Fall back to `special-mode' without the optional `markdown-mode' package."
   (interactive
    (list (completing-read "Blood guide topic: "
-                          blood-ts-mode--guide-topics nil nil nil nil "overview")))
+                          (blood-ts-mode--list-guide-topics)
+                          nil nil nil nil "overview")))
   (require 'markdown-mode nil t)
   (blood-ts-mode--display-output (format "*blood-guide: %s*" topic)
                                  default-directory
